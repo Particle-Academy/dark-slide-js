@@ -39,6 +39,7 @@
  */
 
 import { Emu } from "../helpers/emu";
+import { coverRect, imageSize, sameShape } from "../helpers/image-fit";
 import { placeInGroups, type Box, type GroupSpace } from "./group-placement";
 import { decodePart, parseXml, partIsRefused, el, els, at, type XmlNode } from "./xml";
 import { crc32 } from "../zip";
@@ -949,16 +950,20 @@ export class PptxReader {
     }
 
     let src = "";
+    let size: [number, number] | null = null;
     const blip = descendant(pic, "blip");
     if (blip) {
       const rid = at(blip, "embed") ?? "";
       if (rid !== "" && this.currentSlideRels[rid] !== undefined) {
-        const dataUri = this.readMediaAsDataUri(this.currentSlideRels[rid]!.target);
+        const target = this.currentSlideRels[rid]!.target;
+        const dataUri = this.readMediaAsDataUri(target);
         if (dataUri !== null) {
           src = dataUri;
+          size = imageSize(this.parts[target]!);
         }
       }
     }
+    const alt = at(el(el(pic, "nvPicPr"), "cNvPr"), "descr") ?? "";
 
     const cNvPr = descendant(pic, "cNvPr");
 
@@ -967,7 +972,8 @@ export class PptxReader {
       type: "image",
       ...this.geometry(box),
       src,
-      fit: "contain",
+      ...pictureFit(el(el(pic, "blipFill"), "srcRect"), box, size),
+      ...(alt !== "" ? { alt } : {}),
     };
   }
 
@@ -1370,6 +1376,43 @@ export class PptxReader {
 }
 
 // ─── Module helpers ──────────────────────────────────────────────────────
+
+/**
+ * How a picture sits in its box, read from the crop and the proportions, because
+ * the file states neither word. Mirrors PHP `PptxReader::pictureFit`.
+ *
+ *   - a crop the writer would make for `cover` is `cover`
+ *   - any other crop is stated as `crop`, on a `fill`
+ *   - no crop, in a box with the picture's own proportions: `contain`
+ *   - no crop, in any other box: stretched, so `fill`
+ *
+ * A picture whose size cannot be read reads as `fill`, which is what the file
+ * does with it. A crop that reaches outside the picture (PowerPoint's way of
+ * leaving a margin) or leaves nothing of it has no equivalent here and reads as
+ * `contain`, without a crop.
+ */
+function pictureFit(srcRect: XmlNode | undefined, box: Box, size: [number, number] | null): Record<string, Any> {
+  const inset = { l: 0, t: 0, r: 0, b: 0 };
+  for (const side of ["l", "t", "r", "b"] as const) {
+    const value = at(srcRect, side) ?? "0";
+    if (!/^[0-9]{1,6}$/.test(value)) return { fit: "contain" };
+    inset[side] = parseInt(value, 10);
+  }
+  const boxW = Math.max(1, box.cx);
+  const boxH = Math.max(1, box.cy);
+  if (at(srcRect, "l") !== undefined && size !== null) {
+    const cover = coverRect(boxW, boxH, ...size);
+    if (cover.l === inset.l && cover.t === inset.t && cover.r === inset.r && cover.b === inset.b) return { fit: "cover" };
+  }
+  if (inset.l + inset.t + inset.r + inset.b === 0) {
+    return { fit: size !== null && sameShape(boxW, boxH, ...size) ? "contain" : "fill" };
+  }
+  const w = 100000 - inset.l - inset.r;
+  const h = 100000 - inset.t - inset.b;
+  return w > 0 && h > 0
+    ? { fit: "fill", crop: { x: inset.l / 100000, y: inset.t / 100000, w: w / 100000, h: h / 100000 } }
+    : { fit: "contain" };
+}
 
 /** PHP `(int)` of an attribute: junk is 0. */
 function intAt(node: XmlNode | undefined, name: string): number {

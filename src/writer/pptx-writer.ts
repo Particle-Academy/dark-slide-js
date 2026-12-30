@@ -10,6 +10,7 @@ import { EmbeddedFonts } from "../fonts/embedded-fonts";
 import { Color } from "../helpers/color";
 import { DesignUnits } from "../helpers/design-units";
 import { Emu } from "../helpers/emu";
+import { coverRect, imageSize, sameShape } from "../helpers/image-fit";
 import { MarkdownInline } from "../helpers/markdown-inline";
 import { SyntaxHighlighter } from "../helpers/syntax-highlighter";
 import { Xml } from "../helpers/xml";
@@ -1424,7 +1425,7 @@ export class PptxWriter {
     const boxW = Math.max(1, Emu.fromFracX(toFloat(element.w ?? 0)));
     const boxH = Math.max(1, Emu.fromFracY(toFloat(element.h ?? 0), this.slideHeightEmu));
 
-    const intrinsic = getImageSize(embed.bytes);
+    const intrinsic = imageSize(embed.bytes);
     const imgW = intrinsic ? intrinsic[0] : 0;
     const imgH = intrinsic ? intrinsic[1] : 0;
 
@@ -1438,7 +1439,8 @@ export class PptxWriter {
     if (explicitCrop !== null) {
       srcRect = explicitCrop;
     } else if (fit === "cover" && imgW > 0 && imgH > 0) {
-      srcRect = this.coverSrcRect(boxW, boxH, imgW, imgH);
+      const cover = coverRect(boxW, boxH, imgW, imgH);
+      srcRect = '<a:srcRect l="' + cover.l + '" t="' + cover.t + '" r="' + cover.r + '" b="' + cover.b + '"/>';
     } else if ((fit === "contain" || fit === "scale-down") && imgW > 0 && imgH > 0) {
       [offX, offY, extW, extH] = this.containedRect(boxX, boxY, boxW, boxH, imgW, imgH);
     }
@@ -1485,29 +1487,6 @@ export class PptxWriter {
     return '<a:srcRect l="' + l + '" t="' + t + '" r="' + r + '" b="' + b + '"/>';
   }
 
-  private coverSrcRect(boxW: number, boxH: number, imgW: number, imgH: number): string {
-    const boxAspect = boxW / boxH;
-    const imgAspect = imgW / imgH;
-    let l = 0,
-      t = 0,
-      r = 0,
-      b = 0;
-
-    if (imgAspect > boxAspect) {
-      const visibleFrac = boxAspect / imgAspect;
-      const inset = Math.round(((1 - visibleFrac) / 2) * 100000);
-      l = inset;
-      r = inset;
-    } else if (imgAspect < boxAspect) {
-      const visibleFrac = imgAspect / boxAspect;
-      const inset = Math.round(((1 - visibleFrac) / 2) * 100000);
-      t = inset;
-      b = inset;
-    }
-
-    return '<a:srcRect l="' + l + '" t="' + t + '" r="' + r + '" b="' + b + '"/>';
-  }
-
   private containedRect(
     boxX: number,
     boxY: number,
@@ -1516,6 +1495,11 @@ export class PptxWriter {
     imgW: number,
     imgH: number,
   ): [number, number, number, number] {
+    // A box that already has the image's proportions is kept exactly, so reading
+    // a letterboxed image and writing it again does not move it by the rounding.
+    if (sameShape(boxW, boxH, imgW, imgH)) {
+      return [boxX, boxY, boxW, boxH];
+    }
     const scale = Math.min(boxW / imgW, boxH / imgH);
     const extW = Math.max(1, Math.round(imgW * scale));
     const extH = Math.max(1, Math.round(imgH * scale));
@@ -2678,45 +2662,6 @@ function scalarToString(v: Any): string {
   if (v === false) return "";
   if (v === null) return "";
   return String(v);
-}
-
-/**
- * Read intrinsic width/height from PNG / GIF / JPEG byte headers. Mirrors PHP's
- * `getimagesizefromstring` for the cases the writer cares about (cover/contain
- * fit). Returns null when the dimensions can't be determined.
- */
-function getImageSize(bytes: Uint8Array): [number, number] | null {
-  if (bytes.length >= 24 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
-    // PNG: IHDR width/height at offset 16 (big-endian).
-    const w = (bytes[16]! << 24) | (bytes[17]! << 16) | (bytes[18]! << 8) | bytes[19]!;
-    const h = (bytes[20]! << 24) | (bytes[21]! << 16) | (bytes[22]! << 8) | bytes[23]!;
-    return [w >>> 0, h >>> 0];
-  }
-  if (bytes.length >= 10 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46) {
-    // GIF: width/height little-endian at offset 6.
-    const w = bytes[6]! | (bytes[7]! << 8);
-    const h = bytes[8]! | (bytes[9]! << 8);
-    return [w, h];
-  }
-  if (bytes.length >= 4 && bytes[0] === 0xff && bytes[1] === 0xd8) {
-    // JPEG: scan SOF markers for dimensions.
-    let i = 2;
-    while (i + 9 < bytes.length) {
-      if (bytes[i] !== 0xff) {
-        i++;
-        continue;
-      }
-      const marker = bytes[i + 1]!;
-      if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
-        const h = (bytes[i + 5]! << 8) | bytes[i + 6]!;
-        const w = (bytes[i + 7]! << 8) | bytes[i + 8]!;
-        return [w, h];
-      }
-      const len = (bytes[i + 2]! << 8) | bytes[i + 3]!;
-      i += 2 + len;
-    }
-  }
-  return null;
 }
 
 /**
