@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Agent, unzipSync } from "../src";
 import { generatedFont } from "./support/generated-font";
+import { allRoundTrips } from "./support/round-trip";
 
 // Cross-engine parity: the PHP dark-slide and this TS port should emit
 // byte-identical OOXML parts for the same deck. docProps/core.xml embeds a
@@ -562,6 +563,7 @@ describe.skipIf(!HAS_PHP)("cross-engine parity (PHP vs TS)", () => {
     dir = mkdtempSync(join(tmpdir(), "dark-slide-parity-"));
   });
 
+  SCHEMAS.roundTripCases = allRoundTrips();
   const REFERENCE = referenceDeck();
   if (REFERENCE !== null) {
     SCHEMAS.richConstructsReference = REFERENCE;

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Agent } from "../src";
 import { generatedFont } from "./support/generated-font";
+import { allRoundTrips } from "./support/round-trip";
 
 // Cross-engine READER parity: for the same .pptx file, the PHP dark-slide
 // reader (scripts/php-read.php) and this TS port's reader should recover the
@@ -224,6 +225,8 @@ function referenceDeck(): unknown | null {
   if (!existsSync(file)) return null;
   return JSON.parse(readFileSync(file, "utf8")) as unknown;
 }
+
+SCHEMAS.roundTripCases = allRoundTrips();
 
 const REFERENCE = referenceDeck();
 if (REFERENCE !== null) {

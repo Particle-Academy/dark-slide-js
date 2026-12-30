@@ -21,6 +21,7 @@ export interface ReadBackCase {
     elements?: Record<string, Any>[];
     has?: Record<string, Any>[];
     slide?: Record<string, Any>;
+    settles?: boolean;
   };
 }
 

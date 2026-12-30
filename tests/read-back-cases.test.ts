@@ -31,7 +31,14 @@ describe("reads slides other programs write", () => {
 
       // Whatever came out is a deck we accept, and writing it settles it.
       expect(Agent.validate(deck)).toEqual([]);
-      expect(Agent.read(Agent.toBytes(deck))).toEqual(deck);
+      // (`settles: false`: the file says something our files cannot hold.)
+      const again = Agent.read(Agent.toBytes(deck));
+      if (c.expect.settles ?? true) {
+        expect(again).toEqual(deck);
+      } else {
+        expect(again).not.toEqual(deck);
+        expect(Agent.read(Agent.toBytes(again))).toEqual(again);
+      }
     });
   }
 

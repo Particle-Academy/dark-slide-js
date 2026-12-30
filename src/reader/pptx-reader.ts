@@ -40,6 +40,7 @@
 
 import { Emu } from "../helpers/emu";
 import { coverRect, imageSize, sameShape } from "../helpers/image-fit";
+import { readAnimations, readTransition } from "./slide-motion";
 import { placeInGroups, type Box, type GroupSpace } from "./group-placement";
 import { decodePart, parseXml, partIsRefused, el, els, at, type XmlNode } from "./xml";
 import { crc32 } from "../zip";
@@ -212,6 +213,9 @@ function deepText(node: XmlNode): string {
   for (const child of node.children) s += deepText(child);
   return s;
 }
+
+/** Holds an element's id in the file until its slide has been read; never returned. */
+const SHAPE_ID = "#shape";
 
 /** Groups inside groups past this depth are passed over. */
 const MAX_GROUP_DEPTH = 32;
@@ -685,7 +689,11 @@ export class PptxReader {
     this.groups = [];
     const tree = el(el(root, "cSld"), "spTree");
     if (tree) {
-      slide.elements = this.readTree(tree);
+      slide.elements = withAnimations(this.readTree(tree), root);
+    }
+    const transition = readTransition(root);
+    if (transition !== null) {
+      slide.transition = transition;
     }
 
     return slide;
@@ -730,7 +738,10 @@ export class PptxReader {
               : node.name === "graphicFrame"
                 ? this.parseGraphicFrame(node)
                 : null;
-        if (element !== null) elements.push(element);
+        if (element !== null) {
+          element[SHAPE_ID] = at(descendant(node, "cNvPr"), "id") ?? "";
+          elements.push(element);
+        }
       }
     }
     return elements;
@@ -1412,6 +1423,17 @@ function pictureFit(srcRect: XmlNode | undefined, box: Box, size: [number, numbe
   return w > 0 && h > 0
     ? { fit: "fill", crop: { x: inset.l / 100000, y: inset.t / 100000, w: w / 100000, h: h / 100000 } }
     : { fit: "contain" };
+}
+
+/** The elements with their entrance animations, and without the shape ids the timing tree names them by. */
+function withAnimations(elements: Record<string, Any>[], slide: XmlNode): Record<string, Any>[] {
+  const shapes = elements.map((element) => {
+    const spid = element[SHAPE_ID] as string;
+    delete element[SHAPE_ID];
+    return { spid, paragraphs: element.type === "text" ? (element.content as string).split("\n").length : null };
+  });
+  for (const [i, animation] of readAnimations(slide, shapes)) elements[i]!.animation = animation;
+  return elements;
 }
 
 /** PHP `(int)` of an attribute: junk is 0. */
