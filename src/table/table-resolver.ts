@@ -26,6 +26,7 @@
  * points; only `DEFAULT_FONT_SIZE` is a design-pixel default.
  */
 import { Color } from "../helpers/color";
+import { dashName } from "../text/box-decoration";
 import { DesignUnits } from "../helpers/design-units";
 import { isNumeric, isPlainObject } from "../util";
 
@@ -57,6 +58,8 @@ export interface ResolvedCell {
   italic: boolean;
   underline: boolean;
   color: string;
+  /** Only on see-through words: 0 to 99999, in thousandths of a percent. */
+  colorAlpha?: number;
   fill: string | null;
   align: string;
   anchor: string;
@@ -392,13 +395,16 @@ function resolveCell(slot: Slot, chain: Any[], edges: Record<string, boolean>, t
   }
 
   const fill = resolved.fill ?? null;
+  const color = resolved.color ?? DEFAULT_BODY_COLOR;
+  const [colorHex, colorAlpha] = Color.parse(typeof color === "string" ? color : null, "0F172A");
 
   return {
     text: String(spec.text ?? ""),
     bold: Boolean(resolved.bold ?? false),
     italic: Boolean(resolved.italic ?? false),
     underline: Boolean(resolved.underline ?? false),
-    color: hex(resolved.color ?? DEFAULT_BODY_COLOR, "0F172A"),
+    color: colorHex,
+    ...(colorAlpha < 100000 ? { colorAlpha } : {}),
     fill: fill === false || fill === null || fill === "none" ? null : hex(fill, "FFFFFF"),
     align: alignOf(resolved.align ?? "left"),
     anchor: anchorOf(resolved.anchor ?? "middle"),
@@ -472,12 +478,12 @@ function borderSide(value: Any, theme: Any = {}): ResolvedBorder | null {
   const width = isNumeric(value.width) ? DesignUnits.toPt(Number(value.width), theme) : DEFAULT_BORDER_WIDTH;
   if (width <= 0) return null;
 
-  const style = String(value.style ?? "solid");
+  const style = dashName(String(value.style ?? "solid"));
 
   return {
     width,
     color: hex(value.color ?? DEFAULT_BORDER_COLOR, "D9DEE4"),
-    style: ["solid", "dash", "dot"].includes(style) ? style : "solid",
+    style: ["solid", "dash", "dot", "sysDot"].includes(style) ? style : "solid",
   };
 }
 

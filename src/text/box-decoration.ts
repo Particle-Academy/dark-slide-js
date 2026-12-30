@@ -148,12 +148,11 @@ function fill(style: Any, widthEmu: number, theme: Any): string {
 
   if (bar === null) {
     if (!hasFill) return "<a:noFill/>";
-    const [hex] = Color.parse(String(style.fill), "FFFFFF");
-    return `<a:solidFill><a:srgbClr val="${hex}"/></a:solidFill>`;
+    return `<a:solidFill>${Color.srgb(...Color.parse(String(style.fill), "FFFFFF"))}</a:solidFill>`;
   }
 
-  const [barHex] = Color.parse(String(bar.color ?? "#8B5CF6"), "8B5CF6");
-  const [restHex] = Color.parse(hasFill ? String(style.fill) : "#FFFFFF", "FFFFFF");
+  const painted = Color.srgb(Color.parse(String(bar.color ?? "#8B5CF6"), "8B5CF6")[0]);
+  const rest = Color.srgb(...Color.parse(hasFill ? String(style.fill) : "#FFFFFF", "FFFFFF"));
 
   const pos = BoxDecoration.accentStop(bar, widthEmu, theme);
 
@@ -163,19 +162,25 @@ function fill(style: Any, widthEmu: number, theme: Any): string {
   if (right) {
     const edge = 100000 - pos;
     stops =
-      `<a:gs pos="0"><a:srgbClr val="${restHex}"/></a:gs>` +
-      `<a:gs pos="${edge - 1}"><a:srgbClr val="${restHex}"/></a:gs>` +
-      `<a:gs pos="${edge}"><a:srgbClr val="${barHex}"/></a:gs>` +
-      `<a:gs pos="100000"><a:srgbClr val="${barHex}"/></a:gs>`;
+      `<a:gs pos="0">${rest}</a:gs>` +
+      `<a:gs pos="${edge - 1}">${rest}</a:gs>` +
+      `<a:gs pos="${edge}">${painted}</a:gs>` +
+      `<a:gs pos="100000">${painted}</a:gs>`;
   } else {
     stops =
-      `<a:gs pos="0"><a:srgbClr val="${barHex}"/></a:gs>` +
-      `<a:gs pos="${pos}"><a:srgbClr val="${barHex}"/></a:gs>` +
-      `<a:gs pos="${pos + 1}"><a:srgbClr val="${restHex}"/></a:gs>` +
-      `<a:gs pos="100000"><a:srgbClr val="${restHex}"/></a:gs>`;
+      `<a:gs pos="0">${painted}</a:gs>` +
+      `<a:gs pos="${pos}">${painted}</a:gs>` +
+      `<a:gs pos="${pos + 1}">${rest}</a:gs>` +
+      `<a:gs pos="100000">${rest}</a:gs>`;
   }
 
   return `<a:gradFill flip="none" rotWithShape="0"><a:gsLst>${stops}</a:gsLst><a:lin ang="0" scaled="0"/></a:gradFill>`;
+}
+
+/** What DrawingML calls a dash: `dashed` and `dotted` are its `dash` and `sysDot`; any other name is its own. */
+export function dashName(style: string): string {
+  if (style === "dashed") return "dash";
+  return style === "dotted" ? "sysDot" : style;
 }
 
 function line(style: Any, theme: Any): string {
@@ -188,7 +193,7 @@ function line(style: Any, theme: Any): string {
   if (width <= 0) return "";
 
   const [hex] = Color.parse(String(border.color ?? "#CBD5E1"), "CBD5E1");
-  const dash = (border.style ?? "solid") !== "solid" ? `<a:prstDash val="${Xml.attr(String(border.style))}"/>` : "";
+  const dash = (border.style ?? "solid") !== "solid" ? `<a:prstDash val="${Xml.attr(dashName(String(border.style)))}"/>` : "";
 
   return `<a:ln w="${Emu.fromPt(width)}"><a:solidFill><a:srgbClr val="${hex}"/></a:solidFill>${dash}</a:ln>`;
 }

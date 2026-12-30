@@ -216,7 +216,7 @@ function styleJsonSchema(): Record<string, unknown> {
           },
           style: {
             type: "string",
-            description: "\"solid\" (default), or a DrawingML dash name such as \"dash\" or \"sysDot\".",
+            description: "\"solid\" (default), \"dashed\", \"dotted\", or another DrawingML dash name such as \"lgDash\".",
           },
         },
       },

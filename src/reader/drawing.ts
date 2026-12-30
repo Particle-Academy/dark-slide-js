@@ -41,14 +41,30 @@ export function color(solidFill: XmlNode | undefined): string | null {
   );
 }
 
+/**
+ * What a shape, a text box or a table cell is filled with, as one colour: a
+ * gradient is its first stop and a pattern its foreground, because the deck has
+ * no other fill for them. Null when there is none, or none that can be read: a
+ * picture, or a colour that cannot be worked out.
+ */
+export function fillColor(properties: XmlNode | undefined): string | null {
+  return color(el(properties, "solidFill") ?? el(el(el(properties, "gradFill"), "gsLst"), "gs") ?? el(el(properties, "pattFill"), "fgClr"));
+}
+
 /** The colour, only when it is opaque: for the places that cannot hold a see-through one. */
 export function opaque(solidFill: XmlNode | undefined): string | null {
   const value = color(solidFill);
   return value !== null && value[0] === "#" ? value : null;
 }
 
-/** A line's dash name, or null for a solid line or a name DrawingML does not have. */
+/**
+ * A line's dash: `dashed` and `dotted` for the two PowerPoint calls `dash` and
+ * `sysDot`, else its own name. Null for a solid line or a name DrawingML does not
+ * have.
+ */
 export function dash(line: XmlNode | undefined): string | null {
   const name = attr(el(line, "prstDash"), "val");
+  if (name === "dash") return "dashed";
+  if (name === "sysDot") return "dotted";
   return DASHES.includes(name) ? name : null;
 }

@@ -45,7 +45,7 @@ import { isAllowedLink } from "../helpers/link";
 import { archiveLimits, DEFAULT_LIMITS, limitsFrom, type Limits } from "../limits";
 import type { ReadOptions } from "../schema/types";
 import { readCode } from "./code-block";
-import { attr, color, number } from "./drawing";
+import { attr, color, fillColor, number } from "./drawing";
 import { fromEmu, simplest } from "./pixels";
 import { readTable } from "./table-reader";
 import { boxPadding, boxRadius, boxStyle } from "./text-box";
@@ -574,7 +574,7 @@ export class PptxReader {
   /** A shape's fill and outline. Mirrors PHP `PptxReader::shapePaint`. */
   private shapePaint(spPr: XmlNode | undefined): Record<string, Any> {
     const out: Record<string, Any> = {};
-    const fill = color(el(spPr, "solidFill"));
+    const fill = fillColor(spPr);
     if (el(spPr, "noFill")) out.fill = "transparent";
     else if (fill !== null) out.fill = fill;
 
@@ -991,7 +991,8 @@ export class PptxReader {
     const kind = SHAPES.get(attr(el(spPr, "prstGeom"), "prst"));
     const paint = this.shapePaint(spPr);
     const radius = boxRadius(spPr, width, height);
-    const shape = kind === undefined ? null : { type: "shape", shape: kind, ...paint, ...(radius !== null ? { radius } : {}) };
+    // A fill that cannot be read is none: without one the writer would add its own tint.
+    const shape = kind === undefined ? null : { type: "shape", shape: kind, fill: "transparent", ...paint, ...(radius !== null ? { radius } : {}) };
 
     const text = readText(body, this.monoTypeface);
     if (text === null || (text.empty && !isTextBox)) {

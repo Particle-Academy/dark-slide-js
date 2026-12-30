@@ -778,7 +778,20 @@ export class PptxWriter {
       return "";
     }
 
-    return '<p:transition spd="' + spd + '">' + effect + "</p:transition>";
+    const plain = '<p:transition spd="' + spd + '">' + effect + "</p:transition>";
+    const ms = isNumeric(spec.duration) ? phpRound(parseFloat(String(spec.duration))) : -1;
+    if (!(ms >= 0 && ms <= 2147483647)) {
+      return plain;
+    }
+
+    // The exact time is an addition of PowerPoint 2010, and the format wants such
+    // a thing offered beside a version without it.
+    return (
+      '<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">' +
+      '<mc:Choice xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" Requires="p14">' +
+      '<p:transition spd="' + spd + '" p14:dur="' + ms + '">' + effect + "</p:transition></mc:Choice>" +
+      "<mc:Fallback>" + plain + "</mc:Fallback></mc:AlternateContent>"
+    );
   }
 
   private transitionSpeed(duration: Any): string {
@@ -1800,7 +1813,7 @@ export class PptxWriter {
     if (cell.letterSpacing !== 0) rPr += ' spc="' + Emu.hundredthsOfPoint(cell.letterSpacing) + '"';
     if (cell.caps !== "none") rPr += ' cap="' + cell.caps + '"';
     rPr += ">";
-    rPr += '<a:solidFill><a:srgbClr val="' + cell.color + '"/></a:solidFill>';
+    rPr += "<a:solidFill>" + Color.srgb(cell.color, cell.colorAlpha) + "</a:solidFill>";
     if (cell.fontFamily !== null) {
       rPr += '<a:latin typeface="' + Xml.attr(cell.fontFamily) + '"/>';
     }
@@ -2268,7 +2281,7 @@ export class PptxWriter {
     // Unstyled text takes the theme's text colour, as fancy-slides draws it.
     // A fixed #0F172A here made every unstyled box invisible on a dark theme.
     const themeText = isPlainObject(this.deckTheme.colors) ? this.deckTheme.colors.text : undefined;
-    const [colorHex] = Color.parse(String(style.color ?? themeText ?? "#0F172A"), "0F172A");
+    const color = Color.srgb(...Color.parse(String(style.color ?? themeText ?? "#0F172A"), "0F172A"));
     const fontFamily =
       style.fontFamily !== undefined && style.fontFamily !== null
         ? '<a:latin typeface="' + Xml.attr(String(style.fontFamily)) + '"/>'
@@ -2340,7 +2353,7 @@ export class PptxWriter {
             paragraphBold,
             baseItalic,
             baseUnderline,
-            colorHex,
+            color,
             fontFamily,
             token.b,
             token.i,
@@ -2349,7 +2362,7 @@ export class PptxWriter {
           );
         }
       } else {
-        runs = this.buildRun(body, paragraphSz, paragraphBold, baseItalic, baseUnderline, colorHex, fontFamily, false, false, false, runExtra);
+        runs = this.buildRun(body, paragraphSz, paragraphBold, baseItalic, baseUnderline, color, fontFamily, false, false, false, runExtra);
       }
 
       paragraphs += "<a:p>" + pPr + runs + "</a:p>";
@@ -2370,7 +2383,7 @@ export class PptxWriter {
     baseBold: string,
     baseItalic: string,
     baseUnderline: string,
-    colorHex: string,
+    color: string,
     fontFamily: string,
     bold: boolean,
     italic: boolean,
@@ -2380,16 +2393,15 @@ export class PptxWriter {
     const b = bold ? ' b="1"' : baseBold;
     const i = (italic ? ' i="1"' : "") || baseItalic;
     const u = baseUnderline;
-    let color = colorHex;
     let family = fontFamily;
 
     if (code) {
-      color = "8B5CF6";
+      color = Color.srgb("8B5CF6");
       family = '<a:latin typeface="' + Xml.attr(this.themeMono) + '"/>';
     }
 
     const rPr =
-      '<a:rPr lang="en-US" sz="' + sz + '"' + b + i + u + extra + '><a:solidFill><a:srgbClr val="' + color + '"/></a:solidFill>' + family + "</a:rPr>";
+      '<a:rPr lang="en-US" sz="' + sz + '"' + b + i + u + extra + "><a:solidFill>" + color + "</a:solidFill>" + family + "</a:rPr>";
 
     return "<a:r>" + rPr + "<a:t>" + Xml.text(text) + "</a:t></a:r>";
   }

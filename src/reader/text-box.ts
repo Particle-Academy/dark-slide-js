@@ -1,11 +1,11 @@
 /**
  * The box around a text element, as the deck's `style` states it: the inverse of
  * `text/box-decoration`. Each part is read only when the writer would paint the
- * same thing again; a see-through fill or outline, for one, has no way to be
- * stated and is left out. Mirrors PHP `Reader\TextBox`.
+ * same thing again; a see-through outline, for one, has no way to be stated and
+ * is left out. Mirrors PHP `Reader\TextBox`.
  */
 import { BoxDecoration } from "../text/box-decoration";
-import { attr, dash, number, opaque } from "./drawing";
+import { attr, color as colorOf, dash, fillColor, number, opaque } from "./drawing";
 import { EMU, fromEmu, simplest } from "./pixels";
 import { el, type XmlNode } from "./xml";
 
@@ -28,7 +28,7 @@ export function boxStyle(spPr: XmlNode | undefined, bodyPr: XmlNode | undefined,
   const insets: Insets = { ...DEFAULT_INSETS };
   // On any other outline a fill would come back as a filled rectangle.
   if (["", "rect", "roundRect"].includes(geometry)) {
-    const fill = opaque(el(spPr, "solidFill"));
+    const fill = fillColor(spPr);
     if (fill !== null) style.fill = fill;
     const bar = accentBar(el(spPr, "gradFill"), width);
     if (bar !== null) {
@@ -108,7 +108,7 @@ function border(line: XmlNode | undefined): { width: number; color: string; styl
 function accentBar(gradient: XmlNode | undefined, width: number): [{ color: string; width?: number; side?: "right" }, string] | null {
   const across = el(gradient, "lin");
   if (!across || attr(across, "ang") !== "0" || attr(gradient, "rotWithShape") !== "0") return null;
-  const stops = (el(gradient, "gsLst")?.children ?? []).map((stop) => [number(stop, "pos"), opaque(stop)] as const);
+  const stops = (el(gradient, "gsLst")?.children ?? []).map((stop) => [number(stop, "pos"), colorOf(stop)] as const);
   if (stops.length !== 4 || stops.some(([at, colour]) => at === null || colour === null)) return null;
   type Stop = [number, string];
   const [[start, left], [edge, leftEnd], [next, rightStart], [end, right]] = stops as unknown as [Stop, Stop, Stop, Stop];
@@ -117,6 +117,8 @@ function accentBar(gradient: XmlNode | undefined, width: number): [{ color: stri
   const onRight = edge >= 50000;
   const share = onRight ? 100000 - next : edge;
   const bar: { color: string; width?: number; side?: "right" } = { color: onRight ? right : left };
+  // Only what is beside it may be see-through; the writer's bar is solid.
+  if (bar.color[0] !== "#") return null;
   if (share !== BoxDecoration.accentStop({}, width)) {
     bar.width = simplest((width * share) / 100000, EMU, 4, (px) => BoxDecoration.accentStop({ width: px }, width), share);
   }

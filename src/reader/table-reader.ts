@@ -10,7 +10,7 @@
  * capitals) is stated only where it is not what the writer does by itself, so a
  * plain table stays as short as it was written.
  */
-import { attr, color, number, opaque } from "./drawing";
+import { attr, color, dash, fillColor, number, opaque } from "./drawing";
 import { fromEmu, fromHundredths } from "./pixels";
 import { DEFAULT_INSETS, sides as differingSides, type Insets } from "./text-box";
 import { readAlign } from "./text-body";
@@ -222,7 +222,7 @@ function readCell(tc: XmlNode): Cell {
     covered: on("hMerge") || on("vMerge"),
     colSpan: number(tc, "gridSpan") ?? 1,
     rowSpan: number(tc, "rowSpan") ?? 1,
-    fill: color(el(tcPr, "solidFill")),
+    fill: fillColor(tcPr),
     color: color(el(look, "solidFill")),
     bold: attr(look, "b") === "1",
     italic: attr(look, "i") === "1",
@@ -254,10 +254,10 @@ function readBorder(line: XmlNode | undefined): Side {
   const lineColor = opaque(el(line, "solidFill"));
   const width = attr(line, "w") === "" ? 9525 : number(line, "w");
   if (lineColor === null || width === null || width === 0) return null;
-  const dash = attr(el(line, "prstDash"), "val");
+  const pattern = dash(line);
 
   // A table rule is solid, dashed or dotted; any other pattern is drawn solid.
-  return { width: fromEmu(width, 4), color: lineColor, ...(dash === "dash" || dash === "dot" ? { style: dash } : {}) };
+  return { width: fromEmu(width, 4), color: lineColor, ...(pattern === "dashed" || pattern === "dotted" || pattern === "dot" ? { style: pattern } : {}) };
 }
 
 /**

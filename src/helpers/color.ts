@@ -62,4 +62,9 @@ export const Color = {
 
     return [fallbackHex, 100000];
   },
+
+  /** A colour as DrawingML states it, with its transparency only when it has any. */
+  srgb(hex: string, alpha = 100000): string {
+    return `<a:srgbClr val="${hex}"` + (alpha < 100000 ? `><a:alpha val="${alpha}"/></a:srgbClr>` : "/>");
+  },
 };
