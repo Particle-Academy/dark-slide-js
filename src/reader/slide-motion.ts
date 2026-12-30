@@ -27,25 +27,26 @@ const TRIGGERS = new Map<string, Animation["trigger"]>([
   ["withEffect", "with-prev"],
   ["afterEffect", "after-prev"],
 ]);
+/** The file names the way the slide moves; the deck's left and right, the side it comes from. */
 const PUSHES = new Map<string, Transition["direction"]>([
-  ["", "left"],
-  ["l", "left"],
-  ["r", "right"],
+  ["", "right"],
+  ["l", "right"],
+  ["r", "left"],
   ["u", "up"],
   ["d", "down"],
 ]);
-/** The filter names the edge the wipe starts from; the deck, the way it travels. */
+/** The filter names the edge the wipe starts from; up is from the bottom. */
 const WIPES = new Map<string, Animation["direction"]>([
-  ["wipe(right)", "left"],
-  ["wipe(left)", "right"],
+  ["wipe(left)", "left"],
+  ["wipe(right)", "right"],
   ["wipe(down)", "up"],
   ["wipe(up)", "down"],
 ]);
 const FLIGHTS = new Map<string, Animation["direction"]>([
   ["ppt_x 0-#ppt_w/2 #ppt_x", "left"],
   ["ppt_x 1+#ppt_w/2 #ppt_x", "right"],
-  ["ppt_y 0-#ppt_h/2 #ppt_y", "up"],
-  ["ppt_y 1+#ppt_h/2 #ppt_y", "down"],
+  ["ppt_y 1+#ppt_h/2 #ppt_y", "up"],
+  ["ppt_y 0-#ppt_h/2 #ppt_y", "down"],
 ]);
 
 export interface MotionShape {

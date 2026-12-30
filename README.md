@@ -96,6 +96,10 @@ slide ids, `theme.name`, `theme.slideWidth`, `narration`, slide `metadata`, a
 background's `imageFit`, or an element's `z`, `locked` and `hidden`. In another
 program's file, an effect the schema has no word for is left out.
 
+A `direction`, on a slide transition, a fly-in and a wipe alike, is the side it
+comes from: `left` = from the left edge, `right` = from the right edge, `up` =
+from the bottom edge moving up, `down` = from the top edge moving down.
+
 `Agent.read()` is a **pure function of its bytes.** The same `.pptx` read twice
 — in the same second or a year apart, on this machine or another — returns an
 identical structure, down to every generated id. Reads can therefore be stored

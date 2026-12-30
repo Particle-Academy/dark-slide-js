@@ -27,6 +27,9 @@ export const Schema = {
   SHAPE_KINDS: ["rect", "rounded-rect", "ellipse", "triangle", "line", "arrow"] as const,
   TEXT_FORMATS: ["markdown", "html", "plain"] as const,
   SLIDE_TRANSITION_KINDS: ["none", "fade", "slide", "zoom"] as const,
+  /** What a `direction` means, for a slide transition and for a fly-in or wipe alike. */
+  DIRECTIONS_MEAN:
+    "The side it comes from: left = from the left edge, right = from the right edge, up = from the bottom edge moving up, down = from the top edge moving down. Left out, a slide comes from the right and an element from the left.",
   SLIDE_TRANSITION_DIRECTIONS: ["left", "right", "up", "down"] as const,
   ANIMATION_EFFECTS: ["fade", "fly-in", "zoom", "wipe"] as const,
   ANIMATION_TRIGGERS: ["on-click", "with-prev", "after-prev"] as const,
@@ -105,7 +108,7 @@ export const Schema = {
                 properties: {
                   kind: { type: "string", enum: this.SLIDE_TRANSITION_KINDS },
                   duration: { type: "number" },
-                  direction: { type: "string", enum: this.SLIDE_TRANSITION_DIRECTIONS },
+                  direction: { type: "string", enum: this.SLIDE_TRANSITION_DIRECTIONS, description: this.DIRECTIONS_MEAN },
                 },
               },
               notes: { type: "string" },
@@ -456,7 +459,7 @@ function elementJsonSchema(): Record<string, unknown> {
         properties: {
           effect: { type: "string", enum: Schema.ANIMATION_EFFECTS },
           trigger: { type: "string", enum: Schema.ANIMATION_TRIGGERS },
-          direction: { type: "string", enum: Schema.ANIMATION_DIRECTIONS },
+          direction: { type: "string", enum: Schema.ANIMATION_DIRECTIONS, description: Schema.DIRECTIONS_MEAN },
           duration: { type: "number" },
           delay: { type: "number" },
           order: { type: "number" },

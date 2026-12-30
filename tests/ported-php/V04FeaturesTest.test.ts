@@ -64,7 +64,7 @@ describe("v0.4 features (ported PHP V04FeaturesTest)", () => {
   });
 
   it("emits a directional push for slide transitions", () => {
-    for (const [dir, code] of Object.entries({ left: "l", right: "r", up: "u", down: "d" })) {
+    for (const [dir, code] of Object.entries({ left: "r", right: "l", up: "u", down: "d" })) {
       const deck = v04Fixture();
       deck.slides[0].transition = { kind: "slide", direction: dir, duration: 200 };
       const xml = slideXml(deck, "ppt/slides/slide1.xml");

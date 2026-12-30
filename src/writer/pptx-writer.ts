@@ -791,18 +791,17 @@ export class PptxWriter {
     return "med";
   }
 
+  /** `dir` names the way the slide MOVES; the deck's left and right, the side it comes from. */
   private transitionDirection(direction: Any): string {
     switch (typeof direction === "string" ? direction.toLowerCase() : "") {
       case "left":
-        return "l";
-      case "right":
         return "r";
       case "up":
         return "u";
       case "down":
         return "d";
       default:
-        return "l";
+        return "l"; // right
     }
   }
 
@@ -1031,10 +1030,10 @@ export class PptxWriter {
         [attr, fromExpr, toExpr] = ["ppt_x", "1+#ppt_w/2", "#ppt_x"];
         break;
       case "up":
-        [attr, fromExpr, toExpr] = ["ppt_y", "0-#ppt_h/2", "#ppt_y"];
+        [attr, fromExpr, toExpr] = ["ppt_y", "1+#ppt_h/2", "#ppt_y"]; // moving up, so from the bottom
         break;
       case "down":
-        [attr, fromExpr, toExpr] = ["ppt_y", "1+#ppt_h/2", "#ppt_y"];
+        [attr, fromExpr, toExpr] = ["ppt_y", "0-#ppt_h/2", "#ppt_y"];
         break;
       default:
         [attr, fromExpr, toExpr] = ["ppt_x", "0-#ppt_w/2", "#ppt_x"];
@@ -1090,7 +1089,7 @@ export class PptxWriter {
     let filter: string;
     switch (direction) {
       case "right":
-        filter = "wipe(left)";
+        filter = "wipe(right)";
         break;
       case "up":
         filter = "wipe(down)";
@@ -1099,7 +1098,7 @@ export class PptxWriter {
         filter = "wipe(up)";
         break;
       default:
-        filter = "wipe(right)";
+        filter = "wipe(left)";
     }
 
     const id = this.tnId++;
