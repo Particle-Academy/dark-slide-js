@@ -1205,7 +1205,8 @@ export class PptxWriter {
 
   private parseGradient(cssInput: string): string | null {
     const css = cssInput.trim();
-    const m = /^linear-gradient\((.+)\)\s*;?\s*$/i.exec(css);
+    // Neither this nor the stop below may have two ways to share out one run of spaces: that is quadratic.
+    const m = /^linear-gradient\((.+)\)\s*(?:;\s*)?$/i.exec(css);
     if (!m) {
       return null;
     }
@@ -1230,7 +1231,7 @@ export class PptxWriter {
       const part = partRaw.trim();
       let colorStr: string;
       let pos: number;
-      const sm = /^(.+?)\s+([0-9.]+%?)\s*$/.exec(part);
+      const sm = /^(.*\S)\s+([0-9.]+%?)\s*$/.exec(part);
       if (sm) {
         colorStr = sm[1]!;
         const posStr = sm[2]!;

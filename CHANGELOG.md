@@ -20,6 +20,17 @@
 ### Security
 
 - Patch the Vite development dependency tree for GHSA-p4f5-76q4-ffq7; dev-server only; the published package is unchanged.
+- **A long run of text could keep the package busy for a long time.** Three places took
+  quadratic time, so twice the text took four times as long, about 20 seconds for 100 KB:
+  - Reading a file with one very long word inside a tag. Every version up to 0.20.3.
+    A file that repeats the tag of the slide size, an embedded font or the code
+    typeface was slow too, about 2 seconds for 100 KB.
+  - Writing a slide whose background gradient has a long run of spaces in it. Every
+    version up to 0.20.3.
+  - Writing with a font whose name has a long run of spaces in it. 0.8.0 to 0.20.3.
+
+  All of them now take a few milliseconds.
+  **What to do:** upgrade. No code changes, and the same files and decks give the same result.
 
 ### Changed
 

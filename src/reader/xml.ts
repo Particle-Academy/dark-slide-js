@@ -72,7 +72,9 @@ function findTagEnd(src: string, from: number): number {
   return src.length;
 }
 
-const ATTR_RE = /([^\s=/]+)\s*=\s*("([^"]*)"|'([^']*)')/g;
+// A word without a value is matched too, and passed over. Left out of the pattern,
+// it would be tried again from each of its letters.
+const ATTR_RE = /([^\s=/]+)(?:\s*=\s*("([^"]*)"|'([^']*)'))?/g;
 
 function parseTag(inner: string): { name: string; attrs: Record<string, string> } {
   const trimmed = inner.trim();
@@ -82,6 +84,7 @@ function parseTag(inner: string): { name: string; attrs: Record<string, string> 
   const attrs: Record<string, string> = {};
   const rest = trimmed.slice(i);
   for (const m of rest.matchAll(ATTR_RE)) {
+    if (m[2] === undefined) continue;
     const key = localName(m[1]!);
     // White space in an attribute is a space, unless it is written as a character reference.
     const value = unescapeXml((m[3] ?? m[4] ?? "").replace(/[\t\n]/g, " "));

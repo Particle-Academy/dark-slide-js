@@ -23,6 +23,7 @@
 import { EmbeddedOpenType } from "./embedded-open-type";
 import { FontEmbeddingException } from "./font-embedding-exception";
 import { TrueTypeFont } from "./true-type-font";
+import { phpTrim } from "../util";
 
 export const FONT_VARIANTS = ["regular", "bold", "italic", "boldItalic"] as const;
 export type FontVariant = (typeof FONT_VARIANTS)[number];
@@ -41,11 +42,6 @@ const FS_RESTRICTED = 0x0002;
 const FS_PREVIEW_PRINT = 0x0004;
 const FS_EDITABLE = 0x0008;
 const FS_BITMAP_ONLY = 0x0200;
-
-/** PHP `trim()`'s default character set. */
-function phpTrim(s: string): string {
-  return s.replace(/^[ \t\n\r\0\x0B]+|[ \t\n\r\0\x0B]+$/g, "");
-}
 
 /** PHP `strcasecmp` equality: ASCII letters fold, nothing else does. */
 function asciiCaseEquals(a: string, b: string): boolean {

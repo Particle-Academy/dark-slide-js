@@ -25,6 +25,20 @@ export function isNumeric(v: unknown): boolean {
   return PHP_NUMERIC.test(v);
 }
 
+/**
+ * PHP `trim()`: space, tab, line feed, carriage return, NUL and vertical tab.
+ * A loop from both ends, because `[...]+$` as a pattern takes quadratic time on a
+ * long run of spaces that is not at the end.
+ */
+export function phpTrim(s: string): string {
+  const space = (code: number): boolean => code === 32 || (code >= 9 && code <= 11) || code === 13 || code === 0;
+  let start = 0;
+  let end = s.length;
+  while (start < end && space(s.charCodeAt(start))) start++;
+  while (end > start && space(s.charCodeAt(end - 1))) end--;
+  return s.slice(start, end);
+}
+
 /** PHP `gettype`-style label used by the validator's `got` field. */
 export function gettype(v: unknown): string {
   if (v === null || v === undefined) return "null";

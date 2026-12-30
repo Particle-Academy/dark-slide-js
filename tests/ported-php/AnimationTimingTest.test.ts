@@ -344,3 +344,16 @@ describe("animation timing (ported PHP AnimationTimingTest)", () => {
     expect(xml).toContain('<p:spTgt spid="2"/>');
   });
 });
+
+describe("an exact transition time", () => {
+  it.each([[0, "0"], [1234, "1234"], [2147483647, "2147483647"], [-1, undefined], [2147483648, undefined]])(
+    "%s is stated only when it is one PowerPoint accepts",
+    (duration, stated) => {
+      const deck = animFixture();
+      deck.slides[0].transition = { kind: "fade", duration };
+      const xml = slideXml(deck, "ppt/slides/slide1.xml");
+      expect(/p14:dur="([^"]*)"/.exec(xml)?.[1]).toBe(stated);
+      expect(xml).toContain("<p:transition");
+    },
+  );
+});

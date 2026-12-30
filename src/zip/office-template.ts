@@ -181,7 +181,8 @@ function hasVba(zip: SourceArchive, declared: [string, string][]): boolean {
  */
 function rewriteOverride(xml: string, part: string, from: string, to: string): string {
   const hits: number[] = [];
-  for (const tag of xml.matchAll(/<(?:[A-Za-z_][\w.\-]*:)?Override\b[^>]*>/g)) {
+  for (const tag of xml.matchAll(/<(?:[A-Za-z_][\w.\-]*:)?Override\b[^>]*>?/g)) {
+    if (!tag[0].endsWith(">")) continue;
     const name = /\sPartName\s*=\s*(["'])(.*?)\1/s.exec(tag[0]);
     if (name === null || asciiLower(name[2]!) !== asciiLower(part)) continue;
     const type = /\sContentType\s*=\s*(["'])(.*?)\1/s.exec(tag[0]);

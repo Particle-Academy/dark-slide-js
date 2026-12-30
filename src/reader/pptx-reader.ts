@@ -47,6 +47,7 @@ import type { ReadOptions } from "../schema/types";
 import { readCode } from "./code-block";
 import { attr, color, fillColor, number } from "./drawing";
 import { fromEmu, simplest } from "./pixels";
+import { rawAttribute, rawBetween, rawTag } from "./raw-part";
 import { readTable } from "./table-reader";
 import { boxPadding, boxRadius, boxStyle } from "./text-box";
 import { scaleLengths } from "./slide-scale";
@@ -380,9 +381,9 @@ export class PptxReader {
       return "";
     }
 
-    const m = /<ds:monoFont[^>]*typeface="([^"]*)"/.exec(xml);
-    return m
-      ? m[1]!
+    const typeface = rawAttribute(xml, "ds:monoFont", "typeface");
+    return typeface !== null
+      ? typeface
           .replace(/&quot;/g, '"')
           .replace(/&apos;/g, "'")
           .replace(/&lt;/g, "<")
@@ -597,12 +598,12 @@ export class PptxReader {
 
     const xml = this.readablePart("ppt/presentation.xml");
     if (xml === false) return;
-    const tag = /<p:sldSz\b[^>]*>/.exec(xml);
-    if (!tag) return;
+    const tag = rawTag(xml, "p:sldSz");
+    if (tag === null) return;
 
-    const cx = /\bcx="(\d+)"/.exec(tag[0]);
+    const cx = /\bcx="(\d+)"/.exec(tag);
     if (cx && parseInt(cx[1]!, 10) > 0) this.slideWidthEmu = parseInt(cx[1]!, 10);
-    const cy = /\bcy="(\d+)"/.exec(tag[0]);
+    const cy = /\bcy="(\d+)"/.exec(tag);
     if (cy && parseInt(cy[1]!, 10) > 0) this.slideHeightEmu = parseInt(cy[1]!, 10);
   }
 
@@ -624,15 +625,14 @@ export class PptxReader {
   private readEmbeddedFonts(): { typeface: string; variants: string[] }[] {
     const xml = this.readablePart("ppt/presentation.xml");
     if (xml === false) return [];
-    const list = /<p:embeddedFontLst>([\s\S]*?)<\/p:embeddedFontLst>/.exec(xml);
-    if (!list) return [];
+    const list = rawBetween(xml, "<p:embeddedFontLst>", "</p:embeddedFontLst>")[0] ?? "";
 
     const fonts: { typeface: string; variants: string[] }[] = [];
-    for (const entry of list[1]!.matchAll(/<p:embeddedFont>([\s\S]*?)<\/p:embeddedFont>/g)) {
-      const face = /<p:font\b[^>]*\btypeface="([^"]*)"/.exec(entry[1]!);
-      if (!face) continue;
-      const variants = [...entry[1]!.matchAll(/<p:(regular|bold|italic|boldItalic)\b/g)].map((m) => m[1]!);
-      fonts.push({ typeface: decodeXmlAttr(face[1]!), variants });
+    for (const entry of rawBetween(list, "<p:embeddedFont>", "</p:embeddedFont>")) {
+      const face = rawAttribute(entry, "p:font", "typeface");
+      if (face === null) continue;
+      const variants = [...entry.matchAll(/<p:(regular|bold|italic|boldItalic)\b/g)].map((m) => m[1]!);
+      fonts.push({ typeface: decodeXmlAttr(face), variants });
     }
 
     return fonts;
