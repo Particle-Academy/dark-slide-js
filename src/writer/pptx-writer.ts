@@ -1236,7 +1236,7 @@ export class PptxWriter {
         colorStr = sm[1]!;
         const posStr = sm[2]!;
         if (posStr.endsWith("%")) {
-          pos = parseFloat(posStr.replace(/%+$/, "")) / 100;
+          pos = parseFloat(posStr) / 100;
         } else {
           pos = parseFloat(posStr);
         }
