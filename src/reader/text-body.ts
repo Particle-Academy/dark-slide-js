@@ -290,9 +290,11 @@ function readLine(runs: Run[], prefix: string, allBold: boolean, allItalic: bool
     code: run.code,
   }));
   // A marker cannot stand beside a space, so the spaces at either end of a
-  // slanted stretch are left outside it. They look the same there.
-  pieces = outside(joined(pieces), false);
-  pieces = joined(outside(pieces, true));
+  // slanted or bold stretch are left outside it. They look the same there.
+  for (const key of ["i", "b"] as const) {
+    pieces = outside(joined(pieces), key, false);
+    pieces = joined(outside(pieces, key, true));
+  }
   // The space after `# ` belongs to the marker, however much there is.
   if (prefix[0] === "#") {
     pieces[0]!.text = pieces[0]!.text.replace(/^[ \t]+/, "");
@@ -322,21 +324,26 @@ function alike(a: Piece, b: Piece): boolean {
   return a.b === b.b && a.i === b.i && a.code === b.code;
 }
 
-/** The runs with the spaces that start each slanted stretch (or end it) made upright. */
-function outside(runs: Piece[], end: boolean): Piece[] {
+/** The runs with the spaces that start each stretch of `key`, `b` or `i` (or end it), taken out of it. */
+function outside(runs: Piece[], key: "b" | "i", end: boolean): Piece[] {
   const out: Piece[] = [];
   let within = false;
   for (const given of end ? [...runs].reverse() : runs) {
     const run = { ...given };
-    if (run.i && !within && !run.code) {
-      const core = run.text.replace(end ? / +$/ : /^ +/, "");
-      if (core !== run.text) {
-        out.push({ text: " ".repeat(run.text.length - core.length), b: run.b, i: false, code: false });
+    if (run[key] && !within && !run.code) {
+      const text = run.text;
+      let a = 0;
+      let z = text.length;
+      if (end) while (z > 0 && " \t".includes(text[z - 1]!)) z--;
+      else while (a < z && " \t".includes(text[a]!)) a++;
+      const core = text.slice(a, z);
+      if (core !== text) {
+        out.push({ ...run, text: end ? text.slice(z) : text.slice(0, a), [key]: false });
         run.text = core;
       }
       if (core === "") continue;
     }
-    within = run.i;
+    within = run[key];
     out.push(run);
   }
   return end ? out.reverse() : out;
