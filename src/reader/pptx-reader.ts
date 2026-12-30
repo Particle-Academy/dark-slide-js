@@ -49,7 +49,9 @@ import { attr, color, number } from "./drawing";
 import { fromEmu, simplest } from "./pixels";
 import { readTable } from "./table-reader";
 import { boxPadding, boxRadius, boxStyle } from "./text-box";
+import { scaleLengths } from "./slide-scale";
 import { readText } from "./text-body";
+import { colorMap, ThemeColors } from "./theme-colors";
 import { readAnimations, readTransition } from "./slide-motion";
 import { placeInGroups, type Box, type GroupSpace } from "./group-placement";
 import { decodePart, deepText, parseXml, partIsRefused, el, els, at, type XmlNode } from "./xml";
@@ -255,6 +257,13 @@ export class PptxReader {
   private groups: GroupSpace[] = [];
 
   private currentSlideRels: Record<string, Rel> = {};
+  /**
+   * What the current slide's colour names mean: its theme's colours, and its
+   * colour map. A chart on it uses them too.
+   */
+  private currentColors: SlideColors = { theme: new ThemeColors(null), map: new Map() };
+  /** The same by layout part, so each master and theme is read once. */
+  private readonly layoutColors = new Map<string, SlideColors>();
 
   /** What this read keeps to. */
   private limits: Required<Limits> = DEFAULT_LIMITS;
@@ -407,9 +416,10 @@ export class PptxReader {
     this.monoTypeface = this.readMonoTypeface();
     Object.assign(deck.theme, this.readTheme());
     this.readSlideSize();
-    // 16:9 at 10in is the default and says nothing; any other shape is part of
-    // the deck and comes back as its aspect ratio.
-    if (this.slideWidthEmu !== Emu.DEFAULT_SLIDE_WIDTH || this.slideHeightEmu !== Emu.DEFAULT_SLIDE_HEIGHT) {
+    // 16:9 is the default and says nothing, whatever its size: the writer's slide
+    // is 10in wide. Any other shape is part of the deck and comes back as its
+    // aspect ratio.
+    if (this.writtenHeight() !== Emu.DEFAULT_SLIDE_HEIGHT) {
       // A JS number is always a double. PHP casts explicitly, because its
       // `int / int` is an int when it divides exactly (a 2:1 slide read back as 2).
       deck.theme.aspectRatio = this.slideWidthEmu / this.slideHeightEmu;
@@ -429,9 +439,11 @@ export class PptxReader {
       const slideRels =
         this.getPart("ppt/" + dirname(slideTarget) + "/_rels/" + basename(slideTarget) + ".rels") || "";
       const notes = this.readNotesFor(slideRels);
-      this.currentSlideRels = this.parseSlideRels(slideRels, slideTarget);
+      this.currentSlideRels = this.parseRels(slideRels, "ppt/" + dirname(slideTarget));
       this.slideNumber = i + 1;
       this.slideFallbackIds = 0;
+
+      this.currentColors = this.colorsOfLayout();
 
       const slide = this.parseSlide(slideXml, "imported-slide-" + (i + 1), notes);
       slide.layout = this.layoutName();
@@ -513,12 +525,37 @@ export class PptxReader {
    * places things, and ours do not. Mirrors PHP `PptxReader::layoutName`.
    */
   private layoutName(): string {
-    const rel = Object.values(this.currentSlideRels).find((r) => r.type.endsWith("/slideLayout"));
-    const xml = rel ? this.getPart(rel.target) : false;
-    const root = xml === false ? null : parseXml(xml);
+    const root = this.tree(related(this.currentSlideRels, "/slideLayout"));
     if (!root) return "blank";
     const known = LAYOUTS.get(attr(el(root, "cSld"), "name"));
     return known && known[1] === attr(root, "type") ? known[0] : "blank";
+  }
+
+  /**
+   * What colour names mean on a slide with the current one's layout: the colours of
+   * its master's theme, and the master's colour map unless the layout has its own.
+   */
+  private colorsOfLayout(): SlideColors {
+    const layout = related(this.currentSlideRels, "/slideLayout");
+    const known = this.layoutColors.get(layout ?? "");
+    if (known) return { ...known };
+    const master = related(this.relsOf(layout), "/slideMaster");
+    const theme = related(this.relsOf(master), "/theme");
+    const colors = {
+      theme: new ThemeColors(this.tree(theme)),
+      map: colorMap(mapOverride(this.tree(layout)) ?? el(this.tree(master) ?? undefined, "clrMap")),
+    };
+    this.layoutColors.set(layout ?? "", colors);
+    return { ...colors };
+  }
+
+  private relsOf(part: string | null): Record<string, Rel> {
+    return part === null ? {} : this.parseRels(this.getPart(dirname(part) + "/_rels/" + basename(part) + ".rels") || "", dirname(part));
+  }
+
+  private tree(part: string | null): XmlNode | null {
+    const xml = part === null ? false : this.getPart(part);
+    return xml === false ? null : parseXml(xml);
   }
 
   /**
@@ -603,7 +640,8 @@ export class PptxReader {
     return fonts;
   }
 
-  private parseSlideRels(relsXml: string, slideTargetRelative: string): Record<string, Rel> {
+  /** A part's relationships by rId, their targets resolved from its folder. */
+  private parseRels(relsXml: string, folder: string): Record<string, Rel> {
     if (relsXml === "") {
       return {};
     }
@@ -612,13 +650,12 @@ export class PptxReader {
       return {};
     }
 
-    const slideDirAbs = "ppt/" + dirname(slideTargetRelative);
     const rels: Record<string, Rel> = Object.create(null);
     for (const r of descendants(root, "Relationship")) {
       const id = at(r, "Id") ?? "";
       const type = at(r, "Type") ?? "";
       const target = at(r, "Target") ?? "";
-      const resolved = this.resolveRelTarget(slideDirAbs, target);
+      const resolved = this.resolveRelTarget(folder, target);
       rels[id] = { type, target: resolved, raw: target, external: at(r, "TargetMode") === "External" };
     }
 
@@ -719,6 +756,13 @@ export class PptxReader {
     if (!root) {
       return slide;
     }
+
+    // Colours and lengths are made plain first, in the parsed slide itself, so
+    // nothing below has to know what a theme or a slide's width is.
+    const own = mapOverride(root);
+    if (own) this.currentColors.map = colorMap(own);
+    this.currentColors.theme.resolve(root, this.currentColors.map);
+    scaleLengths(root, this.slideWidthEmu);
 
     const bg = this.parseBackground(root);
     if (bg !== null) {
@@ -1062,6 +1106,9 @@ export class PptxReader {
       return null;
     }
 
+    const own = el(root, "clrMapOvr");
+    this.currentColors.theme.resolve(root, own ? colorMap(own) : this.currentColors.map);
+
     const chartEl = root.name === "chart" ? root : descendant(root, "chart");
     const plotArea = descendant(root, "plotArea");
     let plot: XmlNode | undefined;
@@ -1218,6 +1265,21 @@ function pictureFit(srcRect: XmlNode | undefined, box: Box, size: [number, numbe
   return w > 0 && h > 0
     ? { fit: "fill", crop: { x: inset.l / 100000, y: inset.t / 100000, w: w / 100000, h: h / 100000 } }
     : { fit: "contain" };
+}
+
+interface SlideColors {
+  theme: ThemeColors;
+  map: ReadonlyMap<string, string>;
+}
+
+/** The colour map a slide or a layout has in place of its master's. */
+function mapOverride(part: XmlNode | null): XmlNode | undefined {
+  return el(el(part ?? undefined, "clrMapOvr"), "overrideClrMapping");
+}
+
+/** The first part of this type among `rels`, or null. */
+function related(rels: Record<string, Rel>, type: string): string | null {
+  return Object.values(rels).find((r) => r.type.endsWith(type))?.target ?? null;
 }
 
 /** The elements with their entrance animations, and without the shape ids the timing tree names them by. */
