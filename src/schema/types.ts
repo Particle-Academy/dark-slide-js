@@ -5,6 +5,7 @@
  */
 
 import type { FontOptions } from "../fonts/embedded-fonts";
+import type { Limits } from "../limits";
 
 export type ElementType =
   | "text"
@@ -155,4 +156,11 @@ export interface WriteOptions {
    * package never reads a path); the PHP engine also accepts a file path.
    */
   fonts?: FontOptions;
+  /** `maxLinkLength` applies here: a longer `href` is left out. */
+  limits?: Limits;
+}
+
+export interface ReadOptions {
+  /** What an untrusted file can make a read do. The defaults are safe. */
+  limits?: Limits;
 }

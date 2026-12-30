@@ -16,6 +16,7 @@ export interface ReadBackCase {
   media?: Record<string, string>;
   /** text, by part name */
   parts?: Record<string, string>;
+  limits?: Record<string, number>;
   expect: {
     ids?: string[];
     elements?: Record<string, Any>[];

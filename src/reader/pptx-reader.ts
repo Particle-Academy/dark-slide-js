@@ -41,6 +41,9 @@
 import { DesignUnits } from "../helpers/design-units";
 import { Emu, phpRound } from "../helpers/emu";
 import { coverRect, imageSize, sameShape } from "../helpers/image-fit";
+import { isAllowedLink } from "../helpers/link";
+import { archiveLimits, DEFAULT_LIMITS, limitsFrom, type Limits } from "../limits";
+import type { ReadOptions } from "../schema/types";
 import { readCode } from "./code-block";
 import { attr, color, number } from "./drawing";
 import { fromEmu, simplest } from "./pixels";
@@ -228,18 +231,6 @@ const LAYOUTS = new Map<string, [layout: string, type: string]>([
   ["Quote", ["quote", "obj"]],
 ]);
 
-/** What a link may point at. The file is untrusted, and a deck's `href` ends up in a page. */
-const LINK_SCHEMES = ["http", "https", "mailto", "tel"];
-
-/** In UTF-8 bytes. */
-const MAX_LINK = 8192;
-
-/** Bytes of code one read() will highlight again to check that it is code. */
-const CODE_BUDGET = 500000;
-
-/** Chart points one read() will make up for a count the file claims but does not fill. */
-const BLANK_POINTS = 100000;
-
 const SHAPES = new Map([
   ["rect", "rect"],
   ["roundRect", "rounded-rect"],
@@ -248,9 +239,6 @@ const SHAPES = new Map([
   ["line", "line"],
   ["rightArrow", "arrow"],
 ]);
-
-/** Groups inside groups past this depth are passed over. */
-const MAX_GROUP_DEPTH = 32;
 
 /** `target` is the part in the package, `raw` the target as written. */
 interface Rel {
@@ -266,8 +254,11 @@ export class PptxReader {
 
   private currentSlideRels: Record<string, Rel> = {};
 
-  /** What is left of CODE_BUDGET and BLANK_POINTS. */
-  private budget = { code: CODE_BUDGET, points: BLANK_POINTS };
+  /** What this read keeps to. */
+  private limits: Required<Limits> = DEFAULT_LIMITS;
+
+  /** What is left of `maxCodeCharacters` and `maxBlankChartPoints`. */
+  private budget = { code: 0, points: 0 };
 
   /**
    * The mono typeface this deck was written with, read back from the theme's
@@ -300,10 +291,10 @@ export class PptxReader {
 
   /**
    * An id for an element whose `<p:cNvPr>` carries no `name` to borrow one
-   * from: its position in the file, as `imported-<slide>-<nth>`. Callers reach
-   * it through `??`, which does not evaluate it unless the name is genuinely
-   * absent, so the numbering stays tied to the file rather than to how many
-   * elements were parsed.
+   * from, or an empty one: its position in the file, as `imported-<slide>-<nth>`.
+   * A deck's ids must say something. Asked for only when the name is missing, so
+   * the numbering stays tied to the file rather than to how many elements were
+   * parsed.
    */
   private nextFallbackId(prefix = "imported-"): string {
     this.slideFallbackIds++;
@@ -312,19 +303,20 @@ export class PptxReader {
   }
 
   /** Read a PPTX file's bytes into a Deck schema object. */
-  read(bytes: Uint8Array): Record<string, unknown> {
-    return this.fromBytes(bytes);
+  read(bytes: Uint8Array, options: ReadOptions = {}): Record<string, unknown> {
+    return this.fromBytes(bytes, options);
   }
 
-  fromBytes(bytes: Uint8Array): Record<string, unknown> {
+  fromBytes(bytes: Uint8Array, options: ReadOptions = {}): Record<string, unknown> {
+    this.limits = limitsFrom(options);
     // Everything this read returns is derived from these bytes, here or below.
     // The counters start over on every call because one reader instance may be
     // handed a second file.
     this.slideNumber = 0;
     this.slideFallbackIds = 0;
-    this.budget = { code: CODE_BUDGET, points: BLANK_POINTS };
+    this.budget = { code: this.limits.maxCodeCharacters, points: this.limits.maxBlankChartPoints };
 
-    const zip = SourceArchive.open(bytes);
+    const zip = SourceArchive.open(bytes, archiveLimits(this.limits));
     // Classified first: a .potm or a cross-family declaration is refused before
     // any part is parsed.
     const kind = sourceKind(zip);
@@ -528,10 +520,10 @@ export class PptxReader {
   }
 
   /**
-   * Where a whole element links to, or null. Only a target outside the file, only
-   * http, https, mailto, tel or an address without a scheme, and never one with a
-   * control character in it, which a browser drops before it looks at the scheme.
-   * A jump inside the deck has no field to go in. Mirrors PHP `PptxReader::link`.
+   * Where a whole element links to, or null. Only a target outside the file, and
+   * only what `isAllowedLink` allows: the file is untrusted, and a deck's `href`
+   * ends up in a page. A jump inside the deck has no field to go in. Mirrors PHP
+   * `PptxReader::link`.
    *
    * (A refused link would go on a future list of what a read left out.)
    */
@@ -539,12 +531,7 @@ export class PptxReader {
     const click = el(descendant(node, "cNvPr"), "hlinkClick");
     const rel = click ? this.currentSlideRels[attr(click, "id")] : undefined;
     if (!rel || !rel.external || !rel.type.endsWith("/hyperlink")) return null;
-    const href = rel.raw;
-    // eslint-disable-next-line no-control-regex
-    if (href === "" || ENCODER.encode(href).length > MAX_LINK || /^ |[\x00-\x1F\x7F]/.test(href)) return null;
-    // What stands before the first colon is a scheme unless a path began.
-    const scheme = /^([^:/?#]*):/.exec(href);
-    return scheme && !LINK_SCHEMES.includes(scheme[1]!.toLowerCase()) ? null : href;
+    return isAllowedLink(rel.raw, this.limits.maxLinkLength) ? rel.raw : null;
   }
 
   /** A shape's fill and outline. Mirrors PHP `PptxReader::shapePaint`. */
@@ -739,7 +726,7 @@ export class PptxReader {
     this.groups = [];
     const tree = el(el(root, "cSld"), "spTree");
     if (tree) {
-      slide.elements = withAnimations(this.readTree(tree), root);
+      slide.elements = withAnimations(this.readTree(tree), root, this.limits.maxAnimationDepth);
     }
     const transition = readTransition(root);
     if (transition !== null) {
@@ -759,13 +746,13 @@ export class PptxReader {
    * the first one that gives an element is used and the rest are not, because
    * they are the same thing drawn again.
    *
-   * Passed over: connectors, ink, and groups nested deeper than MAX_GROUP_DEPTH.
+   * Passed over: connectors, ink, and groups nested deeper than `maxGroupDepth`.
    */
   private readTree(tree: XmlNode): Record<string, Any>[] {
     const elements: Record<string, Any>[] = [];
     for (const node of tree.children) {
       if (node.name === "grpSp") {
-        if (this.groups.length < MAX_GROUP_DEPTH) {
+        if (this.groups.length < this.limits.maxGroupDepth) {
           this.groups.push(groupSpace(node));
           for (const element of this.readTree(node)) elements.push(element);
           this.groups.pop();
@@ -938,7 +925,7 @@ export class PptxReader {
 
     const cNvPr = descendant(sp, "cNvPr");
     const base: Record<string, Any> = {
-      id: (cNvPr ? at(cNvPr, "name") : undefined) ?? this.nextFallbackId(),
+      id: (at(cNvPr, "name") ?? "") || this.nextFallbackId(),
       ...this.geometry(box),
     };
 
@@ -951,7 +938,7 @@ export class PptxReader {
     const width = Emu.fromFracX(base.w);
     const height = Emu.fromFracY(base.h, this.writtenHeight());
 
-    const code = isTextBox ? readCode(sp, spPr, body, this.monoTypeface, this.budget) : null;
+    const code = isTextBox ? readCode(sp, spPr, body, this.monoTypeface, this.budget, this.limits) : null;
     if (code !== null) {
       return { ...base, type: "code", ...code };
     }
@@ -1023,7 +1010,7 @@ export class PptxReader {
     const cNvPr = descendant(pic, "cNvPr");
 
     return {
-      id: (cNvPr ? at(cNvPr, "name") : undefined) ?? this.nextFallbackId(),
+      id: (at(cNvPr, "name") ?? "") || this.nextFallbackId(),
       type: "image",
       ...this.geometry(box),
       src,
@@ -1051,7 +1038,7 @@ export class PptxReader {
     const cNvPr = descendant(gf, "cNvPr");
 
     return {
-      id: (cNvPr ? at(cNvPr, "name") : undefined) ?? this.nextFallbackId("imported-table-"),
+      id: (at(cNvPr, "name") ?? "") || this.nextFallbackId("imported-table-"),
       type: "table",
       ...this.geometry(box),
       ...table,
@@ -1182,7 +1169,7 @@ export class PptxReader {
 
     const cNvPr = descendant(gf, "cNvPr");
     return {
-      id: (cNvPr ? at(cNvPr, "name") : undefined) ?? this.nextFallbackId("imported-chart-"),
+      id: (at(cNvPr, "name") ?? "") || this.nextFallbackId("imported-chart-"),
       type: "chart",
       ...this.geometry(box),
       option,
@@ -1231,13 +1218,13 @@ function pictureFit(srcRect: XmlNode | undefined, box: Box, size: [number, numbe
 }
 
 /** The elements with their entrance animations, and without the shape ids the timing tree names them by. */
-function withAnimations(elements: Record<string, Any>[], slide: XmlNode): Record<string, Any>[] {
+function withAnimations(elements: Record<string, Any>[], slide: XmlNode, maxDepth: number): Record<string, Any>[] {
   const shapes = elements.map((element) => {
     const spid = element[SHAPE_ID] as string;
     delete element[SHAPE_ID];
     return { spid, paragraphs: element.type === "text" ? (element.content as string).split("\n").length : null };
   });
-  for (const [i, animation] of readAnimations(slide, shapes)) elements[i]!.animation = animation;
+  for (const [i, animation] of readAnimations(slide, shapes, maxDepth)) elements[i]!.animation = animation;
   return elements;
 }
 

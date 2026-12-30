@@ -144,7 +144,7 @@ export function roundRectGeometry(radiusPx: number, widthEmu: number, heightEmu:
 
 function fill(style: Any, widthEmu: number, theme: Any): string {
   const bar: Any = isPlainObject(style?.accentBar) ? style.accentBar : null;
-  const hasFill = style?.fill !== undefined && style.fill !== false && style.fill !== "none";
+  const hasFill = style?.fill !== undefined && style.fill !== false && style.fill !== "none" && style.fill !== "transparent";
 
   if (bar === null) {
     if (!hasFill) return "<a:noFill/>";

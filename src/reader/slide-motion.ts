@@ -19,8 +19,6 @@ import { at, el, els, type XmlNode } from "./xml";
 /** A time in the file is a 32-bit count of milliseconds. */
 const MAX_MS = 2147483647;
 
-/** PowerPoint nests an effect two levels below its click; nothing nests deeper. */
-const MAX_NESTING = 4;
 
 const TRIGGERS = new Map<string, Animation["trigger"]>([
   ["clickEffect", "on-click"],
@@ -108,9 +106,13 @@ export function readTransition(slide: XmlNode): Transition | null {
   return duration === null ? out : { ...out, duration };
 }
 
-/** The entrance animation of each element, by its place in `shapes`. */
-export function readAnimations(slide: XmlNode, shapes: MotionShape[]): Map<number, Animation> {
-  const kept = keptBuilds(readBuilds(slide), shapes);
+/**
+ * The entrance animation of each element, by its place in `shapes`.
+ *
+ * @param maxDepth levels searched below a click; PowerPoint puts an effect on the second
+ */
+export function readAnimations(slide: XmlNode, shapes: MotionShape[], maxDepth: number): Map<number, Animation> {
+  const kept = keptBuilds(readBuilds(slide, maxDepth), shapes);
 
   // `order` is stated only when the slide plays its elements in another order
   // than it draws them; otherwise the drawing order says it.
@@ -225,7 +227,7 @@ function isParagraphBuild(builds: Build[], ats: number[], paragraphs: number | n
 }
 
 /** Every build in the slide's main sequence, in the order they play. */
-function readBuilds(slide: XmlNode): Build[] {
+function readBuilds(slide: XmlNode, maxDepth: number): Build[] {
   const root = el(el(el(slidePart(slide, "timing"), "tnLst"), "par"), "cTn");
   const main = els(el(root, "childTnLst"), "seq")
     .map((seq) => el(seq, "cTn"))
@@ -234,7 +236,7 @@ function readBuilds(slide: XmlNode): Build[] {
   const builds: Build[] = [];
   (el(main, "childTnLst")?.children ?? []).forEach((click, step) => {
     const effects: [XmlNode, number, number | null][] = [];
-    for (const par of el(el(click, "cTn"), "childTnLst")?.children ?? []) effectNodes(par, 0, 1, effects);
+    for (const par of el(el(click, "cTn"), "childTnLst")?.children ?? []) effectNodes(par, 0, maxDepth, effects);
     let lead: Build | null = null;
     for (const [timeNode, wait, own] of effects) {
       const begin = wait + (own ?? 0);
@@ -252,8 +254,8 @@ function readBuilds(slide: XmlNode): Build[] {
  * and how long it waits itself (null when it waits for something else).
  * PowerPoint puts a level between the click and the effect; this package does not.
  */
-function effectNodes(par: XmlNode, wait: number, level: number, found: [XmlNode, number, number | null][]): void {
-  const timeNode = par.name === "par" ? el(par, "cTn") : undefined;
+function effectNodes(par: XmlNode, wait: number, levels: number, found: [XmlNode, number, number | null][]): void {
+  const timeNode = levels > 0 && par.name === "par" ? el(par, "cTn") : undefined;
   if (!timeNode) return;
   const condition = el(el(timeNode, "stCondLst"), "cond");
   const own = !condition ? 0 : (at(condition, "evt") ?? "") === "" ? milliseconds(at(condition, "delay") || "0") : null;
@@ -261,10 +263,8 @@ function effectNodes(par: XmlNode, wait: number, level: number, found: [XmlNode,
     found.push([timeNode, wait, own]);
     return;
   }
-  if (level < MAX_NESTING) {
-    for (const child of el(timeNode, "childTnLst")?.children ?? []) {
-      effectNodes(child, Math.min(MAX_MS, wait + (own ?? 0)), level + 1, found);
-    }
+  for (const child of el(timeNode, "childTnLst")?.children ?? []) {
+    effectNodes(child, Math.min(MAX_MS, wait + (own ?? 0)), levels - 1, found);
   }
 }
 

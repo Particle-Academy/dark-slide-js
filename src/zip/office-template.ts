@@ -25,7 +25,7 @@
 import { ArchiveRefused, OfficeTemplateRefused } from "../exceptions";
 import { decodePart, parseXml, partIsRefused, type XmlNode } from "../reader/xml";
 import { crc32 } from "./crc32";
-import { SourceArchive, type ArchiveEntry } from "./source-archive";
+import { type ArchiveLimits, SourceArchive, type ArchiveEntry } from "./source-archive";
 
 export type SourceKind = "document" | "template";
 
@@ -102,12 +102,13 @@ export function sourceKind(zip: SourceArchive): SourceKind {
 /**
  * Turn a `.potx` into its `.pptx` twin, or back. `to` null flips.
  *
+ * @param limits what the archive guard keeps to
  * @throws OfficeTemplateRefused
  * @throws ArchiveRefused through the archive guard
  */
-export function convert(bytes: Uint8Array, to: SourceKind | null = null): Uint8Array {
+export function convert(bytes: Uint8Array, to: SourceKind | null = null, limits: ArchiveLimits = {}): Uint8Array {
   if (to !== null && to !== DOCUMENT && to !== TEMPLATE) throw new OfficeTemplateRefused("bad_target");
-  const zip = SourceArchive.open(bytes);
+  const zip = SourceArchive.open(bytes, limits);
   const kind = sourceKind(zip);
   const target: SourceKind = to ?? (kind === TEMPLATE ? DOCUMENT : TEMPLATE);
   if (target === kind) throw new OfficeTemplateRefused(`already_${kind}`);
@@ -125,7 +126,7 @@ export function convert(bytes: Uint8Array, to: SourceKind | null = null): Uint8A
   ]);
 
   const out = rebuild(zip, replacements);
-  if (sourceKind(SourceArchive.open(out)) !== target) {
+  if (sourceKind(SourceArchive.open(out, limits)) !== target) {
     throw new Error("Template conversion did not produce the requested kind.");
   }
   return out;

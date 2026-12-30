@@ -9,6 +9,7 @@
  * ordinary text box, and reads as one.
  */
 import { SyntaxHighlighter } from "../helpers/syntax-highlighter";
+import type { Limits } from "../limits";
 import { attr, color, number } from "./drawing";
 import { fromHundredths } from "./pixels";
 import { deepText, el, els, type XmlNode } from "./xml";
@@ -21,10 +22,6 @@ import { deepText, el, els, type XmlNode } from "./xml";
 export const CODE_EXT_URI = "urn:particle-academy:dark-slide:code";
 
 const BACKGROUND = "#0F172A";
-
-/** Highlighting takes longer than its input is long, so both are bounded, in UTF-8 bytes. */
-const MAX_LINE = 5000;
-const MAX_LANGUAGE = 64;
 
 const ENCODER = new TextEncoder();
 
@@ -41,11 +38,12 @@ export function readCode(
   body: XmlNode | undefined,
   mono: string,
   budget: { code: number },
+  limits: Required<Limits>,
 ): ReadCode | null {
   const note = codeNote(sp);
   if (!note || !body || color(el(spPr, "solidFill")) !== BACKGROUND) return null;
   const language = attr(note, "language");
-  if (ENCODER.encode(language).length > MAX_LANGUAGE) return null;
+  if (ENCODER.encode(language).length > limits.maxCodeLanguageLength) return null;
 
   const lines: string[] = [];
   let size: number | null = null;
@@ -68,7 +66,7 @@ export function readCode(
     }
     const length = ENCODER.encode(line).length;
     budget.code -= length;
-    if (length > MAX_LINE || budget.code < 0 || !isHighlighted(runs, line, language)) return null;
+    if (length > limits.maxCodeLineLength || budget.code < 0 || !isHighlighted(runs, line, language)) return null;
     lines.push(line);
   }
   if (size === null) return null;

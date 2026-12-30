@@ -58,8 +58,12 @@ fancy-slides deck exports with no translation.
   mismatch throws `FontEmbeddingException` before anything is written.
   Rendering is verified in LibreOffice only.
 - **Reading untrusted archives:** reads enforce size, member-count and
-  expansion limits and throw `ArchiveRefused` with a constant `reason`. `.potm`
-  and another family's template throw `OfficeTemplateRefused`.
+  expansion limits and throw `ArchiveRefused` with a constant `reason`. Every
+  limit can be set: `Agent.read(bytes, { limits: { maxEntries: 500 } })`. The
+  README lists them. `.potm` and another family's template throw
+  `OfficeTemplateRefused`.
+- **`href` is `http`, `https`, `mailto`, `tel` or an address without a scheme.**
+  Any other is left out, by the writer and the reader alike.
 - **`read()` is deterministic**: ids derive from the deck read, so two reads of
   the same structure diff to nothing.
 

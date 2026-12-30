@@ -14,7 +14,7 @@ type Any = any;
 describe("reads slides other programs write", () => {
   for (const c of readBackCases()) {
     it(c.name, () => {
-      const deck = Agent.read(readBackBytes(c)) as Any;
+      const deck = Agent.read(readBackBytes(c), c.limits ? { limits: c.limits } : {}) as Any;
       const slide = deck.slides[0];
 
       if (c.expect.ids) expect(slide.elements.map((e: Any) => e.id)).toEqual(c.expect.ids);

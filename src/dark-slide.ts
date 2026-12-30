@@ -6,7 +6,7 @@
 
 import { Agent, VERSION } from "./agent";
 import { SchemaException } from "./exceptions";
-import type { RepairResult, ValidationError, WriteResult } from "./schema/types";
+import type { ReadOptions, RepairResult, ValidationError, WriteResult } from "./schema/types";
 import { Validator } from "./schema/validator";
 import { PptxWriter } from "./writer/pptx-writer";
 
@@ -48,8 +48,8 @@ export class DarkSlide {
     }
   }
 
-  read(input: Uint8Array | ArrayBuffer): Record<string, unknown> {
-    return Agent.read(input);
+  read(input: Uint8Array | ArrayBuffer, options: ReadOptions = {}): Record<string, unknown> {
+    return Agent.read(input, options);
   }
 
   describe(deck: Any): string {

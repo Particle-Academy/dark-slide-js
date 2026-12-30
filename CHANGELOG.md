@@ -15,6 +15,7 @@
   - On a chart: the colours of a scatter chart, and of an area.
   - On the slide and the deck: `layout`, where it is one of this package's own, and `metadata.author`.
 - **Code blocks are written with a small note that says they are code, and its language.** It sits in the place the format keeps for such notes, and PowerPoint ignores it.
+- **Every limit on reading a file can be set.** `read()` takes `limits`: the archive's sizes, how deep groups may nest, how long a link or a line of code may be, and more. The README lists them with their defaults, which are the values used until now. The writer and `convertTemplate()` take the ones that apply to them. An unknown name or a value that is not a whole number is refused. Nothing to do.
 
 ### Security
 
@@ -68,6 +69,9 @@
 - A chart part that claims a huge number of empty points can no longer make a read return them all: 100,000 blank points a file is the limit. Nothing to do.
 - Negative letter spacing, and a few other lengths that fall exactly between two units, round as the PHP package does. Nothing to do.
 - A heading marker followed by a non-breaking space is text, as in the PHP package. Nothing to do.
+- An element whose name in the file is empty reads with a generated id, `imported-<slide>-<number>`, like one with no name. The PHP and Node packages gave it an empty `id`, which fancy-slides does not accept. Nothing to do.
+- **`fill: "transparent"` on a text box writes no fill.** It painted the box white. Nothing to do.
+- **The writer leaves out a link that `read()` would refuse.** Only `http`, `https`, `mailto`, `tel` and addresses without a scheme are written; the element is written without a link otherwise. If you link to anything else, use a page address instead.
 
 ## [0.20.3] - 2026-11-10
 

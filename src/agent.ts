@@ -7,10 +7,11 @@
 import agentGuide from "./agent-guide.json";
 import { SchemaException } from "./exceptions";
 import { EmbeddedFonts } from "./fonts/embedded-fonts";
+import { archiveLimits, limitsFrom } from "./limits";
 import { PptxReader } from "./reader/pptx-reader";
 import { Repairer } from "./schema/repairer";
 import { Schema } from "./schema/schema";
-import type { RepairResult, ValidationError, WriteOptions, WriteResult } from "./schema/types";
+import type { ReadOptions, RepairResult, ValidationError, WriteOptions, WriteResult } from "./schema/types";
 import { Validator } from "./schema/validator";
 import { PptxWriter } from "./writer/pptx-writer";
 import { lintDeck, type LintFinding } from "./lint";
@@ -38,6 +39,7 @@ function makeWriter(options: WriteOptions = {}): PptxWriter {
     options.tempDir ?? null,
     options.allowHttpImages ?? false,
     fonts !== undefined && fonts !== null && Object.keys(fonts).length > 0 ? EmbeddedFonts.fromOptions(fonts) : null,
+    limitsFrom(options).maxLinkLength,
   );
 }
 
@@ -91,14 +93,19 @@ export const Agent = {
     return { path, bytes: bytes.length, slides: deck?.slides?.length ?? 0 };
   },
 
-  /** Read PPTX bytes back into the Deck schema. Universal. */
-  read(input: Uint8Array | ArrayBuffer): Record<string, unknown> {
-    return new PptxReader().read(toU8(input));
+  /**
+   * Read PPTX bytes back into the Deck schema. Universal.
+   *
+   * `limits` changes what an untrusted file can make this do; the defaults are
+   * safe: `Agent.read(bytes, { limits: { maxArchiveBytes: 200_000_000 } })`.
+   */
+  read(input: Uint8Array | ArrayBuffer, options: ReadOptions = {}): Record<string, unknown> {
+    return new PptxReader().read(toU8(input), options);
   },
 
   /** Alias for {@see read}. */
-  fromBytes(input: Uint8Array | ArrayBuffer): Record<string, unknown> {
-    return new PptxReader().read(toU8(input));
+  fromBytes(input: Uint8Array | ArrayBuffer, options: ReadOptions = {}): Record<string, unknown> {
+    return new PptxReader().read(toU8(input), options);
   },
 
   /**
@@ -112,8 +119,8 @@ export const Agent = {
    * OpenDocument presentations: dark-slide does not read them. Throws
    * `OfficeTemplateRefused` or `ArchiveRefused`.
    */
-  convertTemplate(input: Uint8Array | ArrayBuffer, to: SourceKind | null = null): Uint8Array {
-    return convertOfficeTemplate(toU8(input), to);
+  convertTemplate(input: Uint8Array | ArrayBuffer, to: SourceKind | null = null, options: ReadOptions = {}): Uint8Array {
+    return convertOfficeTemplate(toU8(input), to, archiveLimits(limitsFrom(options)));
   },
 
   /**
@@ -169,6 +176,6 @@ export const Agent = {
 };
 
 /** {@link Agent.convertTemplate} as a plain function. */
-export function convertTemplate(input: Uint8Array | ArrayBuffer, to: SourceKind | null = null): Uint8Array {
-  return Agent.convertTemplate(input, to);
+export function convertTemplate(input: Uint8Array | ArrayBuffer, to: SourceKind | null = null, options: ReadOptions = {}): Uint8Array {
+  return Agent.convertTemplate(input, to, options);
 }

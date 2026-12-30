@@ -11,9 +11,11 @@ import { Color } from "../helpers/color";
 import { DesignUnits } from "../helpers/design-units";
 import { Emu, phpRound } from "../helpers/emu";
 import { coverRect, imageSize, sameShape } from "../helpers/image-fit";
+import { isAllowedLink } from "../helpers/link";
 import { MarkdownInline } from "../helpers/markdown-inline";
 import { SyntaxHighlighter } from "../helpers/syntax-highlighter";
 import { Xml } from "../helpers/xml";
+import { DEFAULT_LIMITS } from "../limits";
 import { Schema } from "../schema/schema";
 import { Composites } from "../table/composites";
 import { TableResolver, type ResolvedCell } from "../table/table-resolver";
@@ -153,6 +155,8 @@ export class PptxWriter {
     private tempDir: string | null = null,
     private allowHttpImages = false,
     private fonts: EmbeddedFonts | null = null,
+    /** An `href` of more UTF-8 bytes is left out. */
+    private maxLinkLength = DEFAULT_LIMITS.maxLinkLength,
   ) {}
 
   write(): never {
@@ -1353,7 +1357,8 @@ export class PptxWriter {
 
   private applyHyperlink(xml: string, element: Any, shapeId: number, rels: Rel[]): string {
     const href = element.href ?? null;
-    if (typeof href !== "string" || href === "" || xml === "") {
+    // Whoever clicks a link did not write it.
+    if (typeof href !== "string" || xml === "" || !isAllowedLink(href, this.maxLinkLength)) {
       return xml;
     }
 

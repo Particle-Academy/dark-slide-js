@@ -13,8 +13,8 @@ The deck schema is identical to
 so a `fancy-slides` DeckEditor deck exports to PowerPoint with no translation —
 in the browser or in Node.
 
-Archive reads enforce 64 MiB input/part, 256 MiB expanded data, 16,384 members
-and 1000:1 expansion. Invalid, duplicate, unsafe or unsupported entries raise
+Archive reads enforce [limits you can set](#limits): 64 MiB input/part, 256 MiB
+expanded data, 16,384 members and 1000:1 expansion by default. Invalid, duplicate, unsafe or unsupported entries raise
 the exported `ArchiveRefused` with a constant `reason`. Advanced callers can
 pass `ArchiveLimits` as the second `unzipSync()` argument. These checks concern
 ZIP input; they do not promise support for every PowerPoint XML construct.
@@ -86,6 +86,34 @@ member is copied as its original record. Refused with `OfficeTemplateRefused`
 (constant `reason`): `.potm` (`macro_enabled`), another family's template
 (`family_mismatch`). Archive guards apply first. `.otp` / `.odp` are not
 handled: there is no ODF presentation reader.
+
+### Limits
+
+A file can come from anyone, so a read is bounded. Every bound is yours to set:
+raise one for files you trust, lower one to be stricter.
+
+```ts
+const deck = Agent.read(bytes, { limits: { maxArchiveBytes: 200_000_000 } });
+```
+
+| Limit | Default | Past it |
+| --- | --- | --- |
+| `maxArchiveBytes` | 67108864 | the file is refused: its size |
+| `maxEntries` | 16384 | the file is refused: how many parts it holds |
+| `maxPartBytes` | 67108864 | the file is refused: one part, expanded |
+| `maxExpandedBytes` | 268435456 | the file is refused: all parts, expanded |
+| `maxCompressionRatio` | 1000 | the file is refused: how much a part expands |
+| `maxGroupDepth` | 32 | what is in a deeper group is left out |
+| `maxLinkLength` | 8192 | the link is left out, by the writer too |
+| `maxCodeCharacters` | 500000 | later code blocks in the file read as text |
+| `maxCodeLineLength` | 5000 | the code block reads as text |
+| `maxCodeLanguageLength` | 64 | the code block reads as text |
+| `maxBlankChartPoints` | 100000 | points the file claims but does not hold are left out |
+| `maxAnimationDepth` | 4 | an effect nested deeper below its click is left out |
+
+Lengths of text are UTF-8 bytes. `convertTemplate()` takes the first five, and `write()` and `toBytes()`
+take `maxLinkLength`. A name that is not in the table, or a value that is not a
+whole number, raises `ArchiveRefused` with the reason `archive_limits`.
 
 ## Reading is deterministic
 
