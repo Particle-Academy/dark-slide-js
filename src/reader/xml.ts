@@ -11,6 +11,23 @@ export interface XmlNode {
   text: string;
 }
 
+/**
+ * A text body's words without their looks: a line for each paragraph and break.
+ * A field is the text it shows. Nothing but empty lines is "".
+ */
+export function bodyText(body: XmlNode | undefined): string {
+  const lines = els(body, "p").map((p) =>
+    p.children
+      .map((child) => {
+        if (child.name === "br") return "\n";
+        const t = child.name === "r" || child.name === "fld" ? el(child, "t") : undefined;
+        return t ? deepText(t) : "";
+      })
+      .join(""),
+  );
+  return lines.some((line) => /[^\n]/.test(line)) ? lines.join("\n") : "";
+}
+
 function localName(name: string): string {
   const idx = name.indexOf(":");
   return idx >= 0 ? name.slice(idx + 1) : name;
@@ -69,6 +86,8 @@ function parseTag(inner: string): { name: string; attrs: Record<string, string> 
     // White space in an attribute is a space, unless it is written as a character reference.
     const value = unescapeXml((m[3] ?? m[4] ?? "").replace(/[\t\n]/g, " "));
     attrs[key] = value;
+    // `<p:sldId id="256" r:id="rId2"/>` has two: the second is also kept as `:id`.
+    if (key === "id" && m[1] !== key) attrs[":id"] = value;
   }
   return { name, attrs };
 }

@@ -14,7 +14,7 @@ import { attr, color, number, opaque } from "./drawing";
 import { fromEmu, fromHundredths } from "./pixels";
 import { DEFAULT_INSETS, sides as differingSides, type Insets } from "./text-box";
 import { readAlign } from "./text-body";
-import { deepText, el, els, type XmlNode } from "./xml";
+import { bodyText, el, els, type XmlNode } from "./xml";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any;
@@ -196,17 +196,14 @@ export function readTable(tbl: XmlNode): { columns: Any[]; rows: Any[]; style: R
 
 /** One cell's words and look. A border is null when the file does not state it. */
 function readCell(tc: XmlNode): Cell {
-  let text = "";
+  const body = el(tc, "txBody");
+  const text = bodyText(body);
   let rPr: XmlNode | undefined;
   let end: XmlNode | undefined;
   let algn: string | undefined;
-  for (const p of els(el(tc, "txBody"), "p")) {
+  for (const p of els(body, "p")) {
     algn ??= attr(el(p, "pPr"), "algn");
     for (const child of p.children) {
-      if (child.name === "r" || child.name === "fld") {
-        const t = el(child, "t");
-        if (t) text += deepText(t);
-      }
       if (child.name === "r") rPr ??= el(child, "rPr");
       else if (child.name === "endParaRPr") end ??= child;
     }

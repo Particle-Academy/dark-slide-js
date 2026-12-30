@@ -54,7 +54,7 @@ import { readText } from "./text-body";
 import { colorMap, ThemeColors } from "./theme-colors";
 import { readAnimations, readTransition } from "./slide-motion";
 import { placeInGroups, type Box, type GroupSpace } from "./group-placement";
-import { decodePart, deepText, parseXml, partIsRefused, el, els, at, type XmlNode } from "./xml";
+import { bodyText, decodePart, deepText, parseXml, partIsRefused, el, els, at, type XmlNode } from "./xml";
 import { crc32 } from "../zip";
 import { sourceKind, TEMPLATE } from "../zip/office-template";
 import { SourceArchive } from "../zip/source-archive";
@@ -429,17 +429,15 @@ export class PptxReader {
     if (presentationRels === false) {
       return deck;
     }
-    const slideTargets = this.extractSlideTargets(presentationRels);
 
-    slideTargets.forEach((slideTarget, i) => {
-      const slideXml = this.getPart("ppt/" + slideTarget);
+    this.slideParts(presentationRels).forEach((slidePart, i) => {
+      const slideXml = this.getPart(slidePart);
       if (slideXml === false) {
         return;
       }
-      const slideRels =
-        this.getPart("ppt/" + dirname(slideTarget) + "/_rels/" + basename(slideTarget) + ".rels") || "";
-      const notes = this.readNotesFor(slideRels);
-      this.currentSlideRels = this.parseRels(slideRels, "ppt/" + dirname(slideTarget));
+      const slideRels = this.getPart(dirname(slidePart) + "/_rels/" + basename(slidePart) + ".rels") || "";
+      const notes = this.readNotesFor(slideRels, dirname(slidePart));
+      this.currentSlideRels = this.parseRels(slideRels, dirname(slidePart));
       this.slideNumber = i + 1;
       this.slideFallbackIds = 0;
 
@@ -677,19 +675,18 @@ export class PptxReader {
     return stack.join("/");
   }
 
-  private extractSlideTargets(relsXml: string): string[] {
-    const targets: string[] = [];
-    const root = parseXml(relsXml);
-    if (!root) {
-      return [];
-    }
-    for (const r of descendants(root, "Relationship")) {
-      const type = at(r, "Type") ?? "";
-      if (type.endsWith("/slide")) {
-        targets.push(at(r, "Target") ?? "");
-      }
-    }
-    return targets;
+  /**
+   * The parts of the slides, in the order the deck shows them. One it does not
+   * list is not shown, and one listed twice is one slide. A file that lists none
+   * has them in the order its relationships name them.
+   */
+  private slideParts(relsXml: string): string[] {
+    const rels = new Map(Object.entries(this.parseRels(relsXml, "ppt")).filter(([, rel]) => rel.type.endsWith("/slide")));
+    const xml = this.getPart("ppt/presentation.xml");
+    const list = el(xml === false ? undefined : parseXml(xml), "sldIdLst");
+    const listed = els(list, "sldId").map((slide) => rels.get(attr(slide, ":id"))?.target);
+    const parts = listed.length > 0 ? listed : [...rels.values()].map((rel) => rel.target);
+    return [...new Set(parts.filter((part): part is string => part !== undefined))];
   }
 
   /** A Dublin Core property of the package, or null when it is not stated. */
@@ -709,7 +706,7 @@ export class PptxReader {
     return null;
   }
 
-  private readNotesFor(slideRelsXml: string): string | null {
+  private readNotesFor(slideRelsXml: string, folder: string): string | null {
     if (slideRelsXml === "") {
       return null;
     }
@@ -719,8 +716,7 @@ export class PptxReader {
     }
     for (const r of descendants(root, "Relationship")) {
       if ((at(r, "Type") ?? "").endsWith("/notesSlide")) {
-        const target = at(r, "Target") ?? "";
-        const notesXml = this.getPart("ppt/" + target.replace(/\.\.\//g, "").replace(/^\/+/, ""));
+        const notesXml = this.getPart(this.resolveRelTarget(folder, at(r, "Target") ?? ""));
         if (notesXml === false) {
           return null;
         }
@@ -730,16 +726,18 @@ export class PptxReader {
     return null;
   }
 
+  /**
+   * The words of a notes page, a line for each of its paragraphs and breaks. Its
+   * number, header, footer and date belong to the page, not to the notes.
+   */
   private parseNotesText(xml: string): string {
     const root = parseXml(xml);
-    if (!root) {
-      return "";
-    }
-    const parts: string[] = [];
-    for (const t of descendants(root, "t")) {
-      parts.push(deepText(t));
-    }
-    return parts.join("\n");
+    const page = root ? descendants(root, "sp") : [];
+    return page
+      .filter((sp) => !["sldNum", "hdr", "ftr", "dt"].includes(attr(el(el(el(sp, "nvSpPr"), "nvPr"), "ph"), "type")))
+      .map((sp) => bodyText(el(sp, "txBody")))
+      .filter((words) => words !== "")
+      .join("\n");
   }
 
   private parseSlide(xml: string, id: string, notes: string | null): Record<string, Any> {
@@ -1010,7 +1008,7 @@ export class PptxReader {
       paint.fill !== undefined &&
       paint.stroke !== undefined &&
       !(paint.fill === "transparent" && paint.stroke === "transparent") &&
-      !el(sp, "style") &&
+      ((kind !== "rect" && kind !== "rounded-rect") || !el(sp, "style")) &&
       !el(el(nvSpPr, "nvPr"), "ph")
     ) {
       const padding = boxPadding(el(body, "bodyPr"));
