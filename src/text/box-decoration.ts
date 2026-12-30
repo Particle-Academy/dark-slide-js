@@ -18,7 +18,7 @@
  */
 import { Color } from "../helpers/color";
 import { DesignUnits } from "../helpers/design-units";
-import { Emu } from "../helpers/emu";
+import { Emu, phpRound } from "../helpers/emu";
 import { Xml } from "../helpers/xml";
 import { isNumeric, isPlainObject } from "../util";
 
@@ -33,6 +33,23 @@ export const BoxDecoration = {
 
   roundRectGeometry(radiusPx: number, widthEmu: number, heightEmu: number, theme: Any = {}): string {
     return roundRectGeometry(radiusPx, widthEmu, heightEmu, theme);
+  },
+
+  /** That radius as the shape's `adj`: a share of the shorter side. */
+  roundRectAdjust(radiusPx: number, widthEmu: number, heightEmu: number, theme: Any = {}): number {
+    const shorter = Math.max(1, Math.min(widthEmu, heightEmu));
+    return Math.max(0, Math.min(50000, phpRound((Emu.fromPt(DesignUnits.toPt(radiusPx, theme)) / shorter) * 100000)));
+  },
+
+  /** Where the bar ends, in 100000ths of the box's width. */
+  accentStop(bar: Any, widthEmu: number, theme: Any = {}): number {
+    const pos = widthEmu > 0 ? phpRound((Emu.fromPt(barWidthPt(bar, theme)) / widthEmu) * 100000) : 1000;
+    return Math.max(1, Math.min(99998, pos));
+  },
+
+  /** The inset that clears the bar, when the box states no padding. */
+  accentInsetEmu(bar: Any, theme: Any = {}): number {
+    return Emu.fromPt(barWidthPt(bar, theme) + ACCENT_GUTTER_PT);
   },
 
   /** The `<p:spPr>` interior: geometry, fill and line, in schema order. */
@@ -120,9 +137,7 @@ function geometry(style: Any, widthEmu: number, heightEmu: number, theme: Any): 
  * disagree about what a radius means.
  */
 export function roundRectGeometry(radiusPx: number, widthEmu: number, heightEmu: number, theme: Any = {}): string {
-  const shorter = Math.max(1, Math.min(widthEmu, heightEmu));
-  let adj = Math.round((Emu.fromPt(DesignUnits.toPt(radiusPx, theme)) / shorter) * 100000);
-  adj = Math.max(0, Math.min(50000, adj));
+  const adj = BoxDecoration.roundRectAdjust(radiusPx, widthEmu, heightEmu, theme);
 
   return `<a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val ${adj}"/></a:avLst></a:prstGeom>`;
 }
@@ -140,9 +155,7 @@ function fill(style: Any, widthEmu: number, theme: Any): string {
   const [barHex] = Color.parse(String(bar.color ?? "#8B5CF6"), "8B5CF6");
   const [restHex] = Color.parse(hasFill ? String(style.fill) : "#FFFFFF", "FFFFFF");
 
-  const barEmu = Emu.fromPt(barWidthPt(bar, theme));
-  let pos = widthEmu > 0 ? Math.round((barEmu / widthEmu) * 100000) : 1000;
-  pos = Math.max(1, Math.min(99998, pos));
+  const pos = BoxDecoration.accentStop(bar, widthEmu, theme);
 
   const right = (bar.side ?? "left") === "right";
 

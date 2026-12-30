@@ -203,11 +203,11 @@ describe("read() is a pure function of its bytes", () => {
   it("gives two byte layouts of one structure the SAME id", () => {
     // THE property. Everything else in this file is a corollary of it.
     //
-    // A rounded rectangle's corner radius is the cheap way to induce it: the
-    // reader does not model the radius, so writing what it read emits the
-    // default corner and these two packages genuinely differ on disk while
-    // reading to one deck. (This used to be a shape's fill, until the reader
-    // learned fills in 0.15, as PHP did in 0.17.)
+    // A text box that states PowerPoint's own insets is the cheap way to induce
+    // it: they are what a box without any has, so the reader does not repeat them,
+    // and these two packages genuinely differ on disk while reading to one deck.
+    // (This used to be a shape's fill, and then its corner radius, until the
+    // reader learned each of them.)
     // The byte-difference is asserted first, because a test where the two
     // buffers happened to be identical would pass while proving nothing.
     const deck = {
@@ -219,7 +219,7 @@ describe("read() is a pure function of its bytes", () => {
           id: "s1",
           layout: "blank",
           elements: [
-            { id: "r1", type: "shape", shape: "rounded-rect", x: 0.1, y: 0.1, w: 0.3, h: 0.3, fill: "#FF0000", radius: 24 },
+            { id: "r1", type: "text", content: "Words", x: 0.1, y: 0.1, w: 0.3, h: 0.3, style: { padding: { left: 19.2 } } },
           ],
         },
       ],

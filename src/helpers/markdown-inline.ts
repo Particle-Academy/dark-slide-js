@@ -82,7 +82,10 @@ export const MarkdownInline = {
       // Italic via * or _
       if ((c === "*" || c === "_") && !code) {
         const prev = i > 0 ? text[i - 1]! : " ";
-        if ((it && isWordChar(prev)) || !it) {
+        // Closing: after anything but a space. It used to need a letter or a
+        // digit, so `*really!*` and the end of `***both***` left their marker in
+        // the text and the slant ran on to the line's end.
+        if (!it || prev !== " ") {
           if (!it) {
             if (!isWordChar(prev) || prev === " ") {
               flush();
@@ -120,7 +123,8 @@ export const MarkdownInline = {
 
   /** [level (1..6, 0=none), contentWithoutMarker]. */
   headingPrefix(line: string): [number, string] {
-    const m = /^(#{1,6})\s+(.*)$/.exec(line);
+    // PHP's white space, spelled out: a non-breaking space makes no heading there.
+    const m = /^(#{1,6})[ \t\n\r\f\v]+([^\n]*)$/.exec(line);
     if (m) return [m[1]!.length, m[2]!];
     return [0, line];
   },

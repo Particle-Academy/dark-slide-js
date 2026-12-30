@@ -38,11 +38,18 @@
  * promised here and is not what this guarantees.
  */
 
-import { Emu } from "../helpers/emu";
+import { DesignUnits } from "../helpers/design-units";
+import { Emu, phpRound } from "../helpers/emu";
 import { coverRect, imageSize, sameShape } from "../helpers/image-fit";
+import { readCode } from "./code-block";
+import { attr, color, number } from "./drawing";
+import { fromEmu, simplest } from "./pixels";
+import { readTable } from "./table-reader";
+import { boxPadding, boxRadius, boxStyle } from "./text-box";
+import { readText } from "./text-body";
 import { readAnimations, readTransition } from "./slide-motion";
 import { placeInGroups, type Box, type GroupSpace } from "./group-placement";
-import { decodePart, parseXml, partIsRefused, el, els, at, type XmlNode } from "./xml";
+import { decodePart, deepText, parseXml, partIsRefused, el, els, at, type XmlNode } from "./xml";
 import { crc32 } from "../zip";
 import { sourceKind, TEMPLATE } from "../zip/office-template";
 import { SourceArchive } from "../zip/source-archive";
@@ -207,24 +214,60 @@ function descendants(node: XmlNode | undefined, name: string): XmlNode[] {
   return out;
 }
 
-/** Concatenated text of a node and all descendants. */
-function deepText(node: XmlNode): string {
-  let s = node.text;
-  for (const child of node.children) s += deepText(child);
-  return s;
-}
-
 /** Holds an element's id in the file until its slide has been read; never returned. */
 const SHAPE_ID = "#shape";
 
+/** The names the writer gives its layouts, with the type it gives each. */
+const LAYOUTS = new Map<string, [layout: string, type: string]>([
+  ["Title", ["title", "title"]],
+  ["Title Content", ["title-content", "obj"]],
+  ["Two Column", ["two-column", "twoObj"]],
+  ["Section Divider", ["section-divider", "secHead"]],
+  ["Image Text", ["image-text", "picTx"]],
+  ["Text Image", ["text-image", "picTx"]],
+  ["Quote", ["quote", "obj"]],
+]);
+
+/** What a link may point at. The file is untrusted, and a deck's `href` ends up in a page. */
+const LINK_SCHEMES = ["http", "https", "mailto", "tel"];
+
+/** In UTF-8 bytes. */
+const MAX_LINK = 8192;
+
+/** Bytes of code one read() will highlight again to check that it is code. */
+const CODE_BUDGET = 500000;
+
+/** Chart points one read() will make up for a count the file claims but does not fill. */
+const BLANK_POINTS = 100000;
+
+const SHAPES = new Map([
+  ["rect", "rect"],
+  ["roundRect", "rounded-rect"],
+  ["ellipse", "ellipse"],
+  ["triangle", "triangle"],
+  ["line", "line"],
+  ["rightArrow", "arrow"],
+]);
+
 /** Groups inside groups past this depth are passed over. */
 const MAX_GROUP_DEPTH = 32;
+
+/** `target` is the part in the package, `raw` the target as written. */
+interface Rel {
+  type: string;
+  target: string;
+  raw: string;
+  external: boolean;
+}
 
 export class PptxReader {
   /** The groups around the element being read, outermost first. */
   private groups: GroupSpace[] = [];
 
-  private currentSlideRels: Record<string, { type: string; target: string }> = {};
+  private currentSlideRels: Record<string, Rel> = {};
+
+  /** What is left of CODE_BUDGET and BLANK_POINTS. */
+  private budget = { code: CODE_BUDGET, points: BLANK_POINTS };
 
   /**
    * The mono typeface this deck was written with, read back from the theme's
@@ -279,6 +322,7 @@ export class PptxReader {
     // handed a second file.
     this.slideNumber = 0;
     this.slideFallbackIds = 0;
+    this.budget = { code: CODE_BUDGET, points: BLANK_POINTS };
 
     const zip = SourceArchive.open(bytes);
     // Classified first: a .potm or a cross-family declaration is refused before
@@ -361,7 +405,7 @@ export class PptxReader {
       // the content, so it cannot exist before the content does. Declared first
       // so the returned key order is unchanged.
       id: "",
-      title: this.readCoreTitle() ?? "Imported",
+      title: this.readCoreText("title") ?? "Imported",
       theme: { name: "imported" },
       slides: [],
     };
@@ -396,13 +440,23 @@ export class PptxReader {
       this.slideFallbackIds = 0;
 
       const slide = this.parseSlide(slideXml, "imported-slide-" + (i + 1), notes);
+      slide.layout = this.layoutName();
       deck.slides.push(slide);
     });
 
-    // Only when the file embeds any, so every other read is unchanged.
+    // Each only when the file has it. "Dark Slide" is what the writer says when a
+    // deck names no author.
+    const metadata: Record<string, Any> = {};
+    const author = this.readCoreText("creator");
+    if (author !== null && author !== "" && author !== "Dark Slide") {
+      metadata.author = author;
+    }
     const embeddedFonts = this.readEmbeddedFonts();
     if (embeddedFonts.length > 0) {
-      deck.metadata = { embeddedFonts };
+      metadata.embeddedFonts = embeddedFonts;
+    }
+    if (Object.keys(metadata).length > 0) {
+      deck.metadata = metadata;
     }
 
     return deck;
@@ -459,63 +513,58 @@ export class PptxReader {
     return out;
   }
 
-  /** A shape's fill and outline. Mirrors PHP `PptxReader::shapePaint`. */
-  private shapePaint(sp: XmlNode): Record<string, Any> {
-    const spPr = el(sp, "spPr");
-    if (!spPr) {
-      return {};
-    }
-    const out: Record<string, Any> = {};
-    const solid = el(spPr, "solidFill");
-    if (el(spPr, "noFill")) {
-      out.fill = "transparent";
-    } else if (solid) {
-      const color = solidFillColor(solid);
-      if (color !== null) out.fill = color;
-    }
-
-    const ln = el(spPr, "ln");
-    if (ln) {
-      const lnSolid = el(ln, "solidFill");
-      const lnColor = lnSolid ? solidFillColor(lnSolid) : null;
-      if (el(ln, "noFill")) {
-        out.stroke = "transparent";
-      } else if (lnColor !== null) {
-        out.stroke = lnColor;
-        const w = at(ln, "w") ?? "";
-        if (/^[0-9]+$/.test(w)) {
-          out.strokeWidth = pxFromEmu(parseInt(w, 10));
-        }
-        if (el(ln, "prstDash")) {
-          out.dashed = true;
-        }
-      }
-    }
-    return out;
+  /**
+   * The layout a slide was written with: one of ours, by the name and the type
+   * the writer gave it. Any other is `blank`, because a layout of another program
+   * places things, and ours do not. Mirrors PHP `PptxReader::layoutName`.
+   */
+  private layoutName(): string {
+    const rel = Object.values(this.currentSlideRels).find((r) => r.type.endsWith("/slideLayout"));
+    const xml = rel ? this.getPart(rel.target) : false;
+    const root = xml === false ? null : parseXml(xml);
+    if (!root) return "blank";
+    const known = LAYOUTS.get(attr(el(root, "cSld"), "name"));
+    return known && known[1] === attr(root, "type") ? known[0] : "blank";
   }
 
-  /** A text body's element-level style. Mirrors PHP `PptxReader::textStyle`. */
-  private textStyle(tBody: XmlNode, runs: ParsedRun[]): Record<string, Any> {
-    const style: Record<string, Any> = {};
-    const first = runs.find((r) => r.text !== "" && !r.code);
-    if (first && first.sz !== null) {
-      style.fontSize = pxFromHundredths(first.sz);
+  /**
+   * Where a whole element links to, or null. Only a target outside the file, only
+   * http, https, mailto, tel or an address without a scheme, and never one with a
+   * control character in it, which a browser drops before it looks at the scheme.
+   * A jump inside the deck has no field to go in. Mirrors PHP `PptxReader::link`.
+   *
+   * (A refused link would go on a future list of what a read left out.)
+   */
+  private link(node: XmlNode): string | null {
+    const click = el(descendant(node, "cNvPr"), "hlinkClick");
+    const rel = click ? this.currentSlideRels[attr(click, "id")] : undefined;
+    if (!rel || !rel.external || !rel.type.endsWith("/hyperlink")) return null;
+    const href = rel.raw;
+    // eslint-disable-next-line no-control-regex
+    if (href === "" || ENCODER.encode(href).length > MAX_LINK || /^ |[\x00-\x1F\x7F]/.test(href)) return null;
+    // What stands before the first colon is a scheme unless a path began.
+    const scheme = /^([^:/?#]*):/.exec(href);
+    return scheme && !LINK_SCHEMES.includes(scheme[1]!.toLowerCase()) ? null : href;
+  }
+
+  /** A shape's fill and outline. Mirrors PHP `PptxReader::shapePaint`. */
+  private shapePaint(spPr: XmlNode | undefined): Record<string, Any> {
+    const out: Record<string, Any> = {};
+    const fill = color(el(spPr, "solidFill"));
+    if (el(spPr, "noFill")) out.fill = "transparent";
+    else if (fill !== null) out.fill = fill;
+
+    const ln = el(spPr, "ln");
+    const stroke = color(el(ln, "solidFill"));
+    if (el(ln, "noFill")) {
+      out.stroke = "transparent";
+    } else if (stroke !== null) {
+      out.stroke = stroke;
+      const w = number(ln, "w");
+      if (w !== null) out.strokeWidth = fromEmu(w);
+      if (!["", "solid"].includes(attr(el(ln, "prstDash"), "val"))) out.dashed = true;
     }
-    const text = runs.filter((r) => r.text !== "");
-    if (text.length > 0 && text.every((r) => r.b)) style.weight = 700;
-    if (text.length > 0 && text.every((r) => r.i)) style.italic = true;
-    if (text.length > 0 && text.every((r) => r.u)) style.underline = true;
-    if (first && first.color !== null) style.color = first.color;
-    if (first && first.font !== null) style.fontFamily = first.font;
-
-    const algn = at(el(el(tBody, "p"), "pPr"), "algn") ?? "";
-    const align = algn === "ctr" ? "center" : algn === "r" ? "right" : algn === "just" ? "justify" : null;
-    if (align !== null) style.align = align;
-    const anchor = at(el(tBody, "bodyPr"), "anchor") ?? "";
-    const vertical = anchor === "ctr" ? "middle" : anchor === "b" ? "bottom" : null;
-    if (vertical !== null) style.verticalAlign = vertical;
-
-    return style;
+    return out;
   }
 
   private readSlideSize(): void {
@@ -565,7 +614,7 @@ export class PptxReader {
     return fonts;
   }
 
-  private parseSlideRels(relsXml: string, slideTargetRelative: string): Record<string, { type: string; target: string }> {
+  private parseSlideRels(relsXml: string, slideTargetRelative: string): Record<string, Rel> {
     if (relsXml === "") {
       return {};
     }
@@ -575,13 +624,13 @@ export class PptxReader {
     }
 
     const slideDirAbs = "ppt/" + dirname(slideTargetRelative);
-    const rels: Record<string, { type: string; target: string }> = {};
+    const rels: Record<string, Rel> = Object.create(null);
     for (const r of descendants(root, "Relationship")) {
       const id = at(r, "Id") ?? "";
       const type = at(r, "Type") ?? "";
       const target = at(r, "Target") ?? "";
       const resolved = this.resolveRelTarget(slideDirAbs, target);
-      rels[id] = { type, target: resolved };
+      rels[id] = { type, target: resolved, raw: target, external: at(r, "TargetMode") === "External" };
     }
 
     return rels;
@@ -617,7 +666,8 @@ export class PptxReader {
     return targets;
   }
 
-  private readCoreTitle(): string | null {
+  /** A Dublin Core property of the package, or null when it is not stated. */
+  private readCoreText(name: string): string | null {
     const xml = this.getPart("docProps/core.xml");
     if (xml === false) {
       return null;
@@ -626,9 +676,9 @@ export class PptxReader {
     if (!root) {
       return null;
     }
-    const title = descendant(root, "title");
-    if (title) {
-      return deepText(title);
+    const property = descendant(root, name);
+    if (property) {
+      return deepText(property);
     }
     return null;
   }
@@ -739,6 +789,8 @@ export class PptxReader {
                 ? this.parseGraphicFrame(node)
                 : null;
         if (element !== null) {
+          const href = this.link(node);
+          if (href !== null) element.href = href;
           element[SHAPE_ID] = at(descendant(node, "cNvPr"), "id") ?? "";
           elements.push(element);
         }
@@ -763,8 +815,14 @@ export class PptxReader {
     );
   }
 
-  private geometry(box: Box): { x: number; y: number; w: number; h: number } {
-    return { x: this.fracX(box.x), y: this.fracY(box.y), w: this.fracX(box.cx), h: this.fracY(box.cy) };
+  private geometry(box: Box): { x: number; y: number; w: number; h: number; rotation?: number } {
+    return {
+      x: this.fracX(box.x),
+      y: this.fracY(box.y),
+      w: this.fracX(box.cx),
+      h: this.fracY(box.cy),
+      ...(box.rot !== 0 ? { rotation: simplest(box.rot, 60000, 5, (deg) => phpRound(deg * 60000), box.rot) } : {}),
+    };
   }
 
   private parseBackground(root: XmlNode): Record<string, Any> | null {
@@ -782,13 +840,9 @@ export class PptxReader {
     }
 
     // Solid fill
-    const solidFill = descendant(bgPr, "solidFill");
-    const solid = solidFill ? descendant(solidFill, "srgbClr") : undefined;
-    if (solid) {
-      const hex = at(solid, "val") ?? "";
-      if (hex !== "") {
-        return { color: "#" + hex };
-      }
+    const solid = color(el(bgPr, "solidFill"));
+    if (solid !== null) {
+      return { color: solid };
     }
 
     // Gradient fill
@@ -824,8 +878,6 @@ export class PptxReader {
 
     const stopStrings: string[] = [];
     for (const stop of stops) {
-      const pos = parseInt(at(stop, "pos") ?? "0", 10) || 0; // 0..100000
-      const pct = round1(pos / 1000);
       const color = descendant(stop, "srgbClr");
       if (!color) {
         continue;
@@ -834,21 +886,21 @@ export class PptxReader {
       if (hex === "") {
         continue;
       }
-      stopStrings.push("#" + hex.toLowerCase() + " " + numToStr(pct) + "%");
+      stopStrings.push("#" + hex.toLowerCase() + " " + thousandths(intAt(stop, "pos")) + "%");
     }
     if (stopStrings.length === 0) {
       return null;
     }
 
     const lin = descendant(grad, "lin");
-    let angle = 180;
+    let direction = "180"; // CSS default: top to bottom
     if (lin) {
-      const pptxAng = parseInt(at(lin, "ang") ?? "0", 10) || 0;
-      const deg = pptxAng / 60000 + 90;
-      angle = Math.round((((deg % 360) + 360) % 360));
+      // 60000ths from east; a quarter turn makes it from north.
+      const ang = (((angle(lin, "ang") + 5400000) % 21600000) + 21600000) % 21600000;
+      direction = thousandths(Math.trunc((ang + 30) / 60));
     }
 
-    return "linear-gradient(" + angle + "deg, " + stopStrings.join(", ") + ")";
+    return "linear-gradient(" + direction + "deg, " + stopStrings.join(", ") + ")";
   }
 
   private readMediaAsDataUri(archivePath: string): string | null {
@@ -890,68 +942,60 @@ export class PptxReader {
       ...this.geometry(box),
     };
 
-    const tBody = descendant(sp, "txBody");
-    const paragraphMarkdown: string[] = [];
-    let anyDecoration = false;
-    const paragraphs: [boolean, ParsedRun[]][] = tBody ? descendants(tBody, "p").map((p) => this.paragraphRuns(p)) : [];
-    // Bold / italic shared by EVERY text run of the element are its style, so
-    // they carry no markers; decided over the element, as PHP does.
-    const allRuns = paragraphs.flatMap(([, runs]) => runs);
-    const textRuns = allRuns.filter((r) => r.text !== "");
-    const allBold = textRuns.length > 0 && textRuns.every((r) => r.b);
-    const allItalic = textRuns.length > 0 && textRuns.every((r) => r.i);
-    for (const [isBullet, runs] of paragraphs) {
-      const [md, decorated] = this.runsToMarkdown(isBullet, runs, allBold, allItalic);
-      paragraphMarkdown.push(md);
-      anyDecoration = anyDecoration || decorated;
+    const spPr = el(sp, "spPr");
+    const body = el(sp, "txBody");
+    const nvSpPr = el(sp, "nvSpPr");
+    const isTextBox = ["1", "true"].includes(attr(el(nvSpPr, "cNvSpPr"), "txBox"));
+    // The box as the writer will write it, on its 10 inch slide: a corner radius
+    // and an accent bar are shares of these.
+    const width = Emu.fromFracX(base.w);
+    const height = Emu.fromFracY(base.h, this.writtenHeight());
+
+    const code = isTextBox ? readCode(sp, spPr, body, this.monoTypeface, this.budget) : null;
+    if (code !== null) {
+      return { ...base, type: "code", ...code };
     }
 
-    const prstGeom = descendant(sp, "prstGeom");
-    const prst = prstGeom ? at(prstGeom, "prst") ?? null : null;
+    const kind = SHAPES.get(attr(el(spPr, "prstGeom"), "prst"));
+    const paint = this.shapePaint(spPr);
+    const radius = boxRadius(spPr, width, height);
+    const shape = kind === undefined ? null : { type: "shape", shape: kind, ...paint, ...(radius !== null ? { radius } : {}) };
 
-    const hasText = paragraphMarkdown.some((t) => t !== "");
-    if (hasText) {
-      const element: Record<string, Any> = {
+    const text = readText(body, this.monoTypeface);
+    if (text === null || (text.empty && !isTextBox)) {
+      return shape === null ? null : { ...base, ...shape };
+    }
+    const words = { content: text.content, format: text.format };
+
+    // A shape with a label, when the file states all of the shape: that it is not
+    // a text box, its outline and its paint. One that takes its paint from the
+    // theme, or has none, or fills a placeholder, reads as its words.
+    if (
+      shape !== null &&
+      !isTextBox &&
+      paint.fill !== undefined &&
+      paint.stroke !== undefined &&
+      !(paint.fill === "transparent" && paint.stroke === "transparent") &&
+      !el(sp, "style") &&
+      !el(el(nvSpPr, "nvPr"), "ph")
+    ) {
+      const padding = boxPadding(el(body, "bodyPr"));
+      return {
         ...base,
-        type: "text",
-        content: paragraphMarkdown.join("\n"),
-        format: anyDecoration ? "markdown" : "plain",
+        ...shape,
+        ...words,
+        // A label is centred unless it says otherwise, so it always says.
+        style: { align: "left", verticalAlign: "top", ...text.style, ...(padding !== null ? { padding } : {}) },
       };
-      const style = this.textStyle(tBody!, allRuns);
-      if (Object.keys(style).length > 0) {
-        element.style = style;
-      }
-      return element;
     }
 
-    let shapeKind: string | null;
-    switch (prst) {
-      case "rect":
-        shapeKind = "rect";
-        break;
-      case "roundRect":
-        shapeKind = "rounded-rect";
-        break;
-      case "ellipse":
-        shapeKind = "ellipse";
-        break;
-      case "triangle":
-        shapeKind = "triangle";
-        break;
-      case "line":
-        shapeKind = "line";
-        break;
-      case "rightArrow":
-        shapeKind = "arrow";
-        break;
-      default:
-        shapeKind = null;
-    }
-    if (shapeKind !== null) {
-      return { ...base, type: "shape", shape: shapeKind, ...this.shapePaint(sp) };
-    }
+    const style = { ...text.style, ...boxStyle(spPr, el(body, "bodyPr"), width, height) };
+    return { ...base, type: "text", ...words, ...(Object.keys(style).length > 0 ? { style } : {}) };
+  }
 
-    return null;
+  /** The height the writer gives a slide of this one's proportions. */
+  private writtenHeight(): number {
+    return DesignUnits.slideHeightEmu({ aspectRatio: this.slideWidthEmu / this.slideHeightEmu });
   }
 
   private parsePic(pic: XmlNode): Record<string, Any> | null {
@@ -999,87 +1043,9 @@ export class PptxReader {
       return this.parseChartFrame(gf, box);
     }
 
-    const rows = descendants(tbl, "tr");
-    if (rows.length === 0) {
+    const table = readTable(tbl);
+    if (table === null) {
       return null;
-    }
-
-    // Whether row 0 is a header is DECLARED, not assumed. `a:tblPr/@firstRow`
-    // is the only thing that says so, and header-less tables are ordinary now —
-    // every metadataGrid and kpiBand is one. Assuming a header promoted a row
-    // of DATA to column labels and dropped it from the rows, silently losing
-    // content on the way back in.
-    const tblPr = descendant(tbl, "tblPr");
-    const hasHeader = tblPr !== undefined && (at(tblPr, "firstRow") ?? "0") === "1";
-
-    // Column widths come from the grid, as fractions of the table, so a table
-    // written with unequal columns reads back with them.
-    const gridWidths = descendants(tbl, "gridCol").map((c) => parseInt(at(c, "w") ?? "0", 10) || 0);
-    const gridTotal = gridWidths.reduce((a, b) => a + b, 0);
-
-    const firstCells = descendants(rows[0]!, "tc");
-    const columnCount = Math.max(firstCells.length, gridWidths.length);
-
-    const columns: { key: string; label: string; width?: number }[] = [];
-    for (let i = 0; i < columnCount; i++) {
-      const column: { key: string; label: string; width?: number } = {
-        key: "col" + (i + 1),
-        label: hasHeader && firstCells[i] !== undefined ? this.cellText(firstCells[i]!) : "",
-      };
-      if (gridTotal > 0 && gridWidths[i] !== undefined) {
-        column.width = gridWidths[i]! / gridTotal;
-      }
-      columns.push(column);
-    }
-
-    // Styling, read as the cell model that writes it. Mirrors PHP
-    // PptxReader::parseGraphicFrame step for step.
-    const bodyStart = hasHeader ? 1 : 0;
-    const bodyStyles: CellLook[] = [];
-    const oddFills: (string | null)[] = [];
-    for (let r = bodyStart; r < rows.length; r++) {
-      for (const tc of descendants(rows[r]!, "tc")) {
-        const look = this.cellStyle(tc);
-        bodyStyles.push(look);
-        if ((r - bodyStart) % 2 === 1) oddFills.push(look.fill);
-      }
-    }
-    const tableColor = modal(bodyStyles.map((s) => s.color));
-    const tableSize = modal(bodyStyles.map((s) => s.fontSize));
-    const stripeFill = modal(oddFills);
-    const style: Record<string, Any> = { stripe: stripeFill === null ? false : { fill: stripeFill } };
-    if (tableColor !== null) style.color = tableColor;
-    if (tableSize !== null) style.fontSize = tableSize;
-    if (hasHeader && firstCells[0] !== undefined) {
-      const head = this.cellStyle(firstCells[0]);
-      const header: Record<string, Any> = { fill: head.fill ?? "none", bold: head.bold };
-      if (head.color !== null) header.color = head.color;
-      if (head.fontSize !== null && head.fontSize !== tableSize) header.fontSize = head.fontSize;
-      style.header = header;
-    } else {
-      style.header = false;
-    }
-
-    const bodyRows: Record<string, Any>[] = [];
-    for (let r = bodyStart; r < rows.length; r++) {
-      const rowCells = descendants(rows[r]!, "tc");
-      const band = (r - bodyStart) % 2 === 1 ? stripeFill : null;
-      const rowData: Record<string, Any> = {};
-      columns.forEach((col, i) => {
-        const cell = rowCells[i];
-        if (cell === undefined) return;
-        const s = this.cellStyle(cell);
-        const own: Record<string, Any> = {};
-        if (s.fill !== band) own.fill = s.fill ?? "none";
-        if (s.color !== null && s.color !== tableColor) own.color = s.color;
-        if (s.bold) own.bold = true;
-        if (s.italic) own.italic = true;
-        if (s.fontSize !== null && s.fontSize !== tableSize) own.fontSize = s.fontSize;
-        if (s.align !== null) own.align = s.align;
-        if (s.fontFamily !== null) own.fontFamily = s.fontFamily;
-        rowData[col.key] = Object.keys(own).length === 0 ? s.text : { text: s.text, ...own };
-      });
-      bodyRows.push(rowData);
     }
 
     const cNvPr = descendant(gf, "cNvPr");
@@ -1088,46 +1054,8 @@ export class PptxReader {
       id: (cNvPr ? at(cNvPr, "name") : undefined) ?? this.nextFallbackId("imported-table-"),
       type: "table",
       ...this.geometry(box),
-      columns,
-      rows: bodyRows,
-      style,
+      ...table,
     };
-  }
-
-  /** One table cell's text and look. Mirrors PHP `PptxReader::cellStyle`. */
-  private cellStyle(tc: XmlNode): CellLook {
-    const tcPr = el(tc, "tcPr");
-    const fillSolid = el(tcPr, "solidFill");
-    const fill = fillSolid ? solidFillColor(fillSolid) : null;
-    let rPr: XmlNode | undefined;
-    for (const r of descendants(tc, "r")) {
-      rPr = el(r, "rPr");
-      if (rPr) break;
-    }
-    rPr ??= descendant(tc, "endParaRPr");
-    let color: string | null = null;
-    let fontSize: number | null = null;
-    let fontFamily: string | null = null;
-    let bold = false;
-    let italic = false;
-    if (rPr) {
-      const solid = el(rPr, "solidFill");
-      color = solid ? solidFillColor(solid) : null;
-      bold = (at(rPr, "b") ?? "0") === "1";
-      italic = (at(rPr, "i") ?? "0") === "1";
-      const sz = at(rPr, "sz") ?? "";
-      fontSize = /^[0-9]+$/.test(sz) ? pxFromHundredths(parseInt(sz, 10)) : null;
-      const face = at(el(rPr, "latin"), "typeface") ?? "";
-      fontFamily = face !== "" ? face : null;
-    }
-    let pPr: XmlNode | undefined;
-    for (const p of descendants(tc, "p")) {
-      pPr = el(p, "pPr");
-      if (pPr) break;
-    }
-    const algn = at(pPr, "algn") ?? "";
-    const align = algn === "ctr" ? "center" : algn === "r" ? "right" : algn === "just" ? "justify" : null;
-    return { text: this.cellText(tc), fill, color, bold, italic, fontSize, align, fontFamily };
   }
 
   /**
@@ -1162,24 +1090,32 @@ export class PptxReader {
 
     let categories: string[] = [];
     const series: Any[] = [];
+    const palette: string[] = [];
     for (const ser of els(plot, "ser")) {
       if (categories.length === 0 && type !== "scatter") {
-        categories = chartPoints(ser, "cat");
+        categories = chartPoints(ser, "cat", this.budget);
       }
       const one: Any = { type };
       const name = descendant(el(ser, "tx"), "v");
       if (name) {
         one.name = deepText(name);
       }
+      const spPr = el(ser, "spPr");
+      const lineColor = el(el(el(spPr, "ln"), "solidFill"), "srgbClr");
+      const fillColor = el(el(spPr, "solidFill"), "srgbClr");
       const colorNode =
-        tag === "lineChart"
-          ? el(el(el(el(ser, "spPr"), "ln"), "solidFill"), "srgbClr")
-          : tag === "pieChart" || tag === "scatterChart"
+        tag === "lineChart" || tag === "areaChart"
+          ? (fillColor ?? lineColor)
+          : tag === "pieChart"
             ? undefined
-            : el(el(el(ser, "spPr"), "solidFill"), "srgbClr");
-      const colorVal = (at(colorNode, "val") ?? "").toUpperCase();
-      if (colorNode && /^[0-9A-F]{6}$/.test(colorVal)) {
-        one.itemStyle = { color: "#" + colorVal };
+            : tag === "scatterChart"
+              ? el(el(el(el(ser, "marker"), "spPr"), "solidFill"), "srgbClr")
+              : fillColor;
+      const colorVal = attr(colorNode, "val").toUpperCase();
+      if (/^[0-9A-F]{6}$/.test(colorVal)) {
+        // A scatter's colours are the option's palette, not the series'.
+        if (type === "scatter") palette.push("#" + colorVal);
+        else one.itemStyle = { color: "#" + colorVal };
       }
       if (tag === "areaChart") {
         one.areaStyle = {};
@@ -1193,8 +1129,8 @@ export class PptxReader {
 
       let data: Any[];
       if (type === "scatter") {
-        const xs = chartPoints(ser, "xVal");
-        const ys = chartPoints(ser, "yVal");
+        const xs = chartPoints(ser, "xVal", this.budget);
+        const ys = chartPoints(ser, "yVal", this.budget);
         data = xs.map((x, i) => [phpFloat(x), phpFloat(ys[i] ?? "0")]);
       } else {
         const pointColors = new Map<number, string>();
@@ -1205,7 +1141,7 @@ export class PptxReader {
             pointColors.set(parseInt(idx, 10), "#" + clr);
           }
         }
-        data = chartPoints(ser, "val").map((v, i) => {
+        data = chartPoints(ser, "val", this.budget).map((v, i) => {
           const value = phpFloat(v);
           const own = pointColors.get(i);
           if (type === "pie") {
@@ -1240,6 +1176,9 @@ export class PptxReader {
       option.yAxis = { type: "value" };
     }
     option.series = series;
+    if (palette.length > 0 && palette.length === series.length) {
+      option.color = palette;
+    }
 
     const cNvPr = descendant(gf, "cNvPr");
     return {
@@ -1250,140 +1189,6 @@ export class PptxReader {
     };
   }
 
-  private cellText(cell: XmlNode): string {
-    const segments: string[] = [];
-    for (const t of descendants(cell, "t")) {
-      segments.push(deepText(t));
-    }
-    return segments.join("");
-  }
-
-  /** A paragraph's bullet flag and runs. Mirrors PHP `PptxReader::paragraphRuns`. */
-  private paragraphRuns(p: XmlNode): [boolean, ParsedRun[]] {
-    // Bullet?
-    const pPr = descendant(p, "pPr");
-    const bu = pPr ? descendant(pPr, "buChar") : undefined;
-    const isBullet = bu !== undefined;
-
-    const parsed: ParsedRun[] = [];
-    for (const r of descendants(p, "r")) {
-      const rPr = el(r, "rPr");
-      const tNode = el(r, "t");
-      const text = tNode ? deepText(tNode) : "";
-      let b = false;
-      let i = false;
-      let u = false;
-      let code = false;
-      let sz: number | null = null;
-      let color: string | null = null;
-      let font: string | null = null;
-      if (rPr) {
-        b = (at(rPr, "b") ?? "0") === "1";
-        i = (at(rPr, "i") ?? "0") === "1";
-        u = (at(rPr, "u") ?? "none") !== "none";
-        const szAttr = at(rPr, "sz") ?? "";
-        sz = /^[0-9]+$/.test(szAttr) ? parseInt(szAttr, 10) : null;
-        const solid = el(rPr, "solidFill");
-        color = solid ? solidFillColor(solid) : null;
-        const latin = el(rPr, "latin");
-        if (latin) {
-          const face = at(latin, "typeface") ?? "";
-          const typeface = face.toLowerCase();
-          // Exact match against the typeface the deck RECORDED first, then the
-          // name sniff.
-          //
-          // The sniff alone was sound while the writer always emitted Consolas.
-          // Once a deck can name its own mono font it is not: "Fira Code" and
-          // "Cascadia" contain none of these words, so a code run came back as
-          // plain text — a silent downgrade on a file that opens perfectly.
-          //
-          // The sniff stays as the fallback, because it is the only thing that
-          // works for a pptx written by anything else.
-          const recorded = this.monoTypeface.toLowerCase();
-
-          if (
-            (recorded !== "" && typeface === recorded) ||
-            typeface.includes("consola") ||
-            typeface.includes("mono") ||
-            typeface.includes("courier")
-          ) {
-            code = true;
-          } else if (face !== "") {
-            font = face;
-          }
-        }
-      }
-      parsed.push({ text, b, i, u, code, sz, color, font });
-    }
-
-    return [isBullet, parsed];
-  }
-
-  /**
-   * One paragraph's runs back into a line of markdown. Bold / italic shared by
-   * every text run of the ELEMENT carry no markers. Mirrors PHP
-   * `PptxReader::runsToMarkdown`.
-   */
-  private runsToMarkdown(isBullet: boolean, runs: ParsedRun[], allBold: boolean, allItalic: boolean): [string, boolean] {
-    if (!runs.some((r) => r.text !== "")) {
-      return [isBullet ? "- " : "", isBullet];
-    }
-    let parsed = runs;
-
-    // Coalesce adjacent runs that carry the SAME decoration.
-    //
-    // DrawingML splits text into runs for reasons that have nothing to do with
-    // emphasis — a syntax highlighter emits one run per token, all of them
-    // code — and emitting a marker per run produces markdown that is not merely
-    // ugly but WRONG. A highlighted `const deck = 1;` came back as
-    // "`const`` deck = ``1``;`", where every pair of adjacent backticks closes
-    // one span and opens the next, so re-parsing it yields the inverse of the
-    // intended emphasis.
-    //
-    // Merging first is also what makes the output stable: the same text reads
-    // the same whether the writer split it into one run or six.
-    const merged: typeof parsed = [];
-    for (const run of parsed) {
-      const last = merged[merged.length - 1];
-
-      if (last && last.b === run.b && last.i === run.i && last.code === run.code) {
-        last.text += run.text;
-        continue;
-      }
-
-      merged.push({ ...run });
-    }
-    parsed = merged;
-
-    let line = "";
-    let anyDecoration = false;
-    for (const run of parsed) {
-      const text = run.text;
-      const emitBold = run.b && !allBold;
-      const emitItalic = run.i && !allItalic;
-      if (run.code) {
-        line += "`" + text + "`";
-        anyDecoration = true;
-      } else if (emitBold && emitItalic) {
-        line += "***" + text + "***";
-        anyDecoration = true;
-      } else if (emitBold) {
-        line += "**" + text + "**";
-        anyDecoration = true;
-      } else if (emitItalic) {
-        line += "*" + text + "*";
-        anyDecoration = true;
-      } else {
-        line += text;
-      }
-    }
-
-    if (isBullet) {
-      return ["- " + line, true];
-    }
-
-    return [line, anyDecoration];
-  }
 }
 
 // ─── Module helpers ──────────────────────────────────────────────────────
@@ -1442,9 +1247,15 @@ function intAt(node: XmlNode | undefined, name: string): number {
 }
 
 /** An `<a:xfrm>`'s rotation in 60000ths of a degree; 0 when absent or not an angle. */
-function angle(xfrm: XmlNode | undefined): number {
-  const rot = at(xfrm, "rot") ?? "";
-  return /^-?[0-9]{1,9}$/.test(rot) ? parseInt(rot, 10) || 0 : 0;
+function angle(xfrm: XmlNode | undefined, name = "rot"): number {
+  return number(xfrm, name, true) ?? 0;
+}
+
+/** 12500 as "12.5": printed from the integer, so the three engines print the same digits. */
+function thousandths(value: number): string {
+  const v = Math.max(0, value);
+  const fraction = String(v % 1000).padStart(3, "0").replace(/0+$/, "");
+  return Math.trunc(v / 1000) + (fraction === "" ? "" : "." + fraction);
 }
 
 /** A group's box and the space its members are written in. One that states neither changes nothing. */
@@ -1469,13 +1280,16 @@ function groupSpace(group: XmlNode): GroupSpace {
 
 /**
  * A series' cached points under its `host` child (cat, val, xVal, yVal), in
- * index order; an index with no point is "". Mirrors PHP `chartPoints`.
+ * index order; an index with no point is "". The count is the file's own claim, so
+ * only so many are filled in on its word. Mirrors PHP `chartPoints`.
  */
-function chartPoints(ser: XmlNode, host: string): string[] {
+function chartPoints(ser: XmlNode, host: string, budget: { points: number }): string[] {
   const h = el(ser, host);
-  const count = parseInt(at(descendant(h, "ptCount"), "val") ?? "0", 10) || 0;
-  const out: string[] = new Array(Math.max(0, count)).fill("");
-  for (const pt of descendants(h, "pt")) {
+  const points = descendants(h, "pt");
+  const count = Math.max(0, Math.min(intAt(descendant(h, "ptCount"), "val"), points.length + budget.points));
+  budget.points -= Math.max(0, count - points.length);
+  const out: string[] = new Array(count).fill("");
+  for (const pt of points) {
     const idx = parseInt(at(pt, "idx") ?? "0", 10) || 0;
     if (idx >= 0 && idx < count) {
       const v = el(pt, "v");
@@ -1491,101 +1305,12 @@ function phpFloat(v: string): number {
   return v.trim() === "" || Number.isNaN(n) ? 0 : n;
 }
 
-interface CellLook {
-  text: string;
-  fill: string | null;
-  color: string | null;
-  bold: boolean;
-  italic: boolean;
-  fontSize: number | null;
-  align: string | null;
-  fontFamily: string | null;
-}
-
-/** The most common non-null value; a tie goes to the one seen first. Mirrors PHP `modal`. */
-function modal<T extends string | number>(values: (T | null)[]): T | null {
-  let best: T | null = null;
-  let bestCount = 0;
-  const seen = new Map<string, number>();
-  for (const v of values) {
-    if (v === null) continue;
-    const key = (typeof v === "string" ? "s:" : "n:") + String(v);
-    const n = (seen.get(key) ?? 0) + 1;
-    seen.set(key, n);
-    if (n > bestCount) {
-      best = v;
-      bestCount = n;
-    }
-  }
-  return best;
-}
-
-interface ParsedRun {
-  text: string;
-  b: boolean;
-  i: boolean;
-  u: boolean;
-  code: boolean;
-  sz: number | null;
-  color: string | null;
-  font: string | null;
-}
-
-/** PHP `round($x, 2)` for the positive values the reader produces. */
-function round2(x: number): number {
-  return Math.round(x * 100) / 100;
-}
-
-/** Design pixels on the 1920 canvas from hundredths of a point. */
-function pxFromHundredths(hundredths: number): number {
-  return round2((hundredths * 2) / 75);
-}
-
-/** Design pixels from EMU (12700 per point). */
-function pxFromEmu(emu: number): number {
-  return round2((emu * 8) / 38100);
-}
-
 /** A colour slot's sRGB value (or a system colour's last-known one), upper-case, or null. */
 function schemeHex(slot: XmlNode): string | null {
   const srgb = el(slot, "srgbClr");
   const sys = el(slot, "sysClr");
   const val = (srgb ? at(srgb, "val") ?? "" : sys ? at(sys, "lastClr") ?? "" : "").toUpperCase();
   return /^[0-9A-F]{6}$/.test(val) ? val : null;
-}
-
-/**
- * A `<a:solidFill>` as the deck writes colours: `#RRGGBB`, or `rgba(r,g,b,a)`
- * below opaque. The alpha is formatted from the integer, never a float, so the
- * three engines print the same digits. Mirrors PHP `solidFillColor`.
- */
-function solidFillColor(solidFill: XmlNode): string | null {
-  const clr = el(solidFill, "srgbClr");
-  if (!clr) return null;
-  const hex = (at(clr, "val") ?? "").toUpperCase();
-  if (!/^[0-9A-F]{6}$/.test(hex)) return null;
-  const alphaAttr = at(el(clr, "alpha"), "val") ?? "";
-  const alpha = /^[0-9]+$/.test(alphaAttr) ? parseInt(alphaAttr, 10) : 100000;
-  if (alpha >= 100000) return "#" + hex;
-  const fraction = String(alpha).padStart(5, "0").replace(/0+$/, "");
-  return (
-    "rgba(" +
-    parseInt(hex.slice(0, 2), 16) + "," +
-    parseInt(hex.slice(2, 4), 16) + "," +
-    parseInt(hex.slice(4, 6), 16) + "," +
-    (fraction === "" ? "0" : "0." + fraction) +
-    ")"
-  );
-}
-
-/** PHP `round($x, 1)`. */
-function round1(x: number): number {
-  return Math.round(x * 10) / 10;
-}
-
-/** PHP `(string)` of a float — JS `String` already drops trailing `.0`. */
-function numToStr(n: number): string {
-  return String(n);
 }
 
 /** An attribute value's XML entities, as PHP's `html_entity_decode(..., ENT_QUOTES | ENT_XML1)` reads them. */

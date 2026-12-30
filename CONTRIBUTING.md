@@ -199,9 +199,9 @@ exactly; the PHP reference fixture uses it with its former point lengths doubled
 ### 6. `Math.round` is not PHP's `round`
 
 PHP rounds half AWAY FROM ZERO; JS rounds half toward +∞. They agree on every
-positive value, and every coordinate in a deck is positive, which is why this has
-never bitten. It is recorded because the day a negative appears the divergence is
-one EMU on an attribute nobody is looking at. The Python port carries an explicit
+positive value, so it shows only below zero: an element off the slide's left or
+top edge, a negative rotation, tight letter spacing. Use `phpRound` from
+`src/helpers/emu.ts` for any number that lands in the file. The Python port has
 `php_round` for the same reason.
 
 ### 7. Composites are sugar and read back as their expansion
@@ -235,6 +235,20 @@ cannot read. The exception is `[Content_Types].xml`, whose declarations decide
 which other refusals apply: a refusal there refuses the package with
 `ArchiveRefused`. A test fails if `src/` decodes a part or looks for a DOCTYPE
 anywhere else. `tests/doctype-refusal.test.ts` holds the cases.
+
+### 11. What a read must keep to
+
+- **What the writer expresses, the reader returns.** `round-trip-cases.json` has
+  a case for every field of the schema, or a reason in `notRecoverable`, and a
+  test fails for a field with neither. Add the case with the field. The file is
+  generated once and copied to all three engines; the copies must stay the same.
+- **A near match is left out.** An effect, transition, dash or bullet the schema
+  has no word for gives no key. Mapping it to a similar one would change a
+  person's deck on the next write.
+- **A code block is only read as `code` while it is still one.** The writer
+  leaves a note in the shape's `p:extLst`; the reader highlights the words again
+  and wants the same runs, colours and face. Any edit makes it a plain text box.
+  So a change to the highlighter turns the code blocks of older files into text.
 
 ## Embedded fonts (`src/fonts/`)
 

@@ -1,0 +1,54 @@
+/** The few DrawingML questions every part of the reader asks. Mirrors PHP `Reader\Drawing`. */
+import { at, el, type XmlNode } from "./xml";
+
+/** The dash names DrawingML has, without `solid`, which is what no dash means. */
+const DASHES = ["dot", "dash", "lgDash", "dashDot", "lgDashDot", "lgDashDotDot", "sysDash", "sysDot", "sysDashDot", "sysDashDotDot"];
+
+/** An attribute, or "" when it is not there. */
+export function attr(node: XmlNode | undefined, name: string): string {
+  return at(node, name) ?? "";
+}
+
+/** A whole number of at most nine digits, or null for anything else. */
+export function number(node: XmlNode | undefined, name: string, signed = false): number | null {
+  const value = attr(node, name);
+  // `|| 0` turns "-0" into a plain 0, the only zero the other engines have.
+  return (signed ? /^-?[0-9]{1,9}$/ : /^[0-9]{1,9}$/).test(value) ? parseInt(value, 10) || 0 : null;
+}
+
+/**
+ * A `<a:solidFill>` as the deck writes colours: `#RRGGBB`, or `rgba(r,g,b,a)`
+ * when it carries an alpha below opaque. The alpha is formatted from the integer
+ * (thousandths of a percent), never through a float, so the three engines print
+ * the same digits.
+ */
+export function color(solidFill: XmlNode | undefined): string | null {
+  const clr = el(solidFill, "srgbClr");
+  if (!clr) return null;
+  const hex = attr(clr, "val").toUpperCase();
+  if (!/^[0-9A-F]{6}$/.test(hex)) return null;
+  const alphaAttr = attr(el(clr, "alpha"), "val");
+  const alpha = /^[0-9]+$/.test(alphaAttr) ? parseInt(alphaAttr, 10) : 100000;
+  if (alpha >= 100000) return "#" + hex;
+  const fraction = String(alpha).padStart(5, "0").replace(/0+$/, "");
+  return (
+    "rgba(" +
+    parseInt(hex.slice(0, 2), 16) + "," +
+    parseInt(hex.slice(2, 4), 16) + "," +
+    parseInt(hex.slice(4, 6), 16) + "," +
+    (fraction === "" ? "0" : "0." + fraction) +
+    ")"
+  );
+}
+
+/** The colour, only when it is opaque: for the places that cannot hold a see-through one. */
+export function opaque(solidFill: XmlNode | undefined): string | null {
+  const value = color(solidFill);
+  return value !== null && value[0] === "#" ? value : null;
+}
+
+/** A line's dash name, or null for a solid line or a name DrawingML does not have. */
+export function dash(line: XmlNode | undefined): string | null {
+  const name = attr(el(line, "prstDash"), "val");
+  return DASHES.includes(name) ? name : null;
+}

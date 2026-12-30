@@ -3,16 +3,21 @@ export const EMU_PER_INCH = 914400;
 export const DEFAULT_SLIDE_WIDTH = 9144000;
 export const DEFAULT_SLIDE_HEIGHT = 5143500;
 
+/** PHP `round()`: half away from zero, which `Math.round` is not below zero. */
+export function phpRound(v: number): number {
+  return v < 0 ? 0 - Math.round(-v) : Math.round(v);
+}
+
 export const Emu = {
   EMU_PER_INCH,
   DEFAULT_SLIDE_WIDTH,
   DEFAULT_SLIDE_HEIGHT,
 
   fromFracX(f: number, slideWidthEmu = DEFAULT_SLIDE_WIDTH): number {
-    return Math.round(f * slideWidthEmu);
+    return phpRound(f * slideWidthEmu);
   },
   fromFracY(f: number, slideHeightEmu = DEFAULT_SLIDE_HEIGHT): number {
-    return Math.round(f * slideHeightEmu);
+    return phpRound(f * slideHeightEmu);
   },
   toFracX(emu: number, slideWidthEmu = DEFAULT_SLIDE_WIDTH): number {
     return slideWidthEmu === 0 ? 0 : emu / slideWidthEmu;
@@ -21,9 +26,9 @@ export const Emu = {
     return slideHeightEmu === 0 ? 0 : emu / slideHeightEmu;
   },
   fromPt(pt: number): number {
-    return Math.round(pt * (EMU_PER_INCH / 72));
+    return phpRound(pt * (EMU_PER_INCH / 72));
   },
   hundredthsOfPoint(pt: number): number {
-    return Math.round(pt * 100);
+    return phpRound(pt * 100);
   },
 };

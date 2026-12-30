@@ -66,7 +66,8 @@ function parseTag(inner: string): { name: string; attrs: Record<string, string> 
   const rest = trimmed.slice(i);
   for (const m of rest.matchAll(ATTR_RE)) {
     const key = localName(m[1]!);
-    const value = unescapeXml(m[3] ?? m[4] ?? "");
+    // White space in an attribute is a space, unless it is written as a character reference.
+    const value = unescapeXml((m[3] ?? m[4] ?? "").replace(/[\t\n]/g, " "));
     attrs[key] = value;
   }
   return { name, attrs };
@@ -118,7 +119,9 @@ export function parseXml(src: string): XmlNode | null {
   return walk(src).root;
 }
 
-function walk(src: string): { root: XmlNode | null; refused: boolean } {
+function walk(source: string): { root: XmlNode | null; refused: boolean } {
+  // Every line end is "\n" to an XML parser.
+  const src = source.replace(/\r\n?/g, "\n");
   let i = 0;
   const n = src.length;
   const root: XmlNode = { name: "#root", attrs: {}, children: [], text: "" };
@@ -183,4 +186,11 @@ export function els(node: XmlNode | null | undefined, name: string): XmlNode[] {
 /** Attribute by local name, or undefined. */
 export function at(node: XmlNode | null | undefined, name: string): string | undefined {
   return node?.attrs[name];
+}
+
+/** Concatenated text of a node and all descendants. */
+export function deepText(node: XmlNode): string {
+  let s = node.text;
+  for (const child of node.children) s += deepText(child);
+  return s;
 }

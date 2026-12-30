@@ -9,7 +9,7 @@ import { ChartTranslator, type ChartSpec } from "../helpers/chart-translator";
 import { EmbeddedFonts } from "../fonts/embedded-fonts";
 import { Color } from "../helpers/color";
 import { DesignUnits } from "../helpers/design-units";
-import { Emu } from "../helpers/emu";
+import { Emu, phpRound } from "../helpers/emu";
 import { coverRect, imageSize, sameShape } from "../helpers/image-fit";
 import { MarkdownInline } from "../helpers/markdown-inline";
 import { SyntaxHighlighter } from "../helpers/syntax-highlighter";
@@ -20,6 +20,7 @@ import { TableResolver, type ResolvedCell } from "../table/table-resolver";
 import { BoxDecoration, roundRectGeometry } from "../text/box-decoration";
 import { isNumeric, isPlainObject } from "../util";
 import { zipSync } from "../zip";
+import { CODE_EXT_URI } from "../reader/code-block";
 
 const NS_CHART = "http://schemas.openxmlformats.org/drawingml/2006/chart";
 
@@ -701,7 +702,7 @@ export class PptxWriter {
       if (isPlainObject(element.animation) && element.animation.effect !== undefined) {
         let paragraphCount: number | null = null;
         if (element.type === "text" && element.animation.byParagraph) {
-          paragraphCount = String(element.content ?? "").split("\n").length;
+          paragraphCount = newlines(String(element.content ?? "")).split("\n").length;
         }
 
         animatedBuilds.push({
@@ -1457,7 +1458,7 @@ export class PptxWriter {
       "</p:nvPicPr>" +
       blipFill +
       "<p:spPr>" +
-      '<a:xfrm><a:off x="' + offX + '" y="' + offY + '"/><a:ext cx="' + extW + '" cy="' + extH + '"/></a:xfrm>' +
+      "<a:xfrm" + rotAttr(element) + '><a:off x="' + offX + '" y="' + offY + '"/><a:ext cx="' + extW + '" cy="' + extH + '"/></a:xfrm>' +
       '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>' +
       "</p:spPr>" +
       "</p:pic>"
@@ -1617,7 +1618,9 @@ export class PptxWriter {
       "<p:nvSpPr>" +
       '<p:cNvPr id="' + shapeId + '" name="' + Xml.attr(String(id)) + '"/>' +
       '<p:cNvSpPr txBox="1"/>' +
-      "<p:nvPr/>" +
+      '<p:nvPr><p:extLst><p:ext uri="' + CODE_EXT_URI + '">' +
+      '<ds:code xmlns:ds="' + PptxWriter.NS_DARK_SLIDE + '"' + (language ? ' language="' + Xml.attr(language) + '"' : "") + "/>" +
+      "</p:ext></p:extLst></p:nvPr>" +
       "</p:nvSpPr>" +
       "<p:spPr>" +
       xfrm +
@@ -1634,7 +1637,7 @@ export class PptxWriter {
     // 12pt on the default canvas.
     const sz = Emu.hundredthsOfPoint(DesignUnits.fontPt(fontSizePx, this.deckTheme));
     let paragraphs = "";
-    const lines = code.split("\n");
+    const lines = newlines(code).split("\n");
     for (const line of lines) {
       const tokens = SyntaxHighlighter.tokenize(line, language);
       let runs = "";
@@ -1692,7 +1695,6 @@ export class PptxWriter {
       rowsXml += '<a:tr h="' + Emu.fromPt(row.height) + '">' + cells + "</a:tr>";
     }
 
-    const xfrm = this.xfrmFromFractions(element);
     const id = element.id ?? `table-${shapeId}`;
 
     // "No Style, No Grid". Every fill and every rule is now stated per cell, so
@@ -1710,7 +1712,7 @@ export class PptxWriter {
       '<p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr>' +
       "<p:nvPr/>" +
       "</p:nvGraphicFramePr>" +
-      "<p:xfrm>" + innerXfrm(xfrm) + "</p:xfrm>" +
+      this.frameXfrm(element) +
       '<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">' +
       '<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table">' +
       "<a:tbl>" +
@@ -1860,8 +1862,6 @@ export class PptxWriter {
   }
 
   private buildChartFrame(element: Any, shapeId: number, relId: string): string {
-    const xfrm = this.xfrmFromFractions(element);
-    const innerX = innerXfrm(xfrm);
     const id = element.id ?? `chart-${shapeId}`;
 
     return (
@@ -1871,7 +1871,7 @@ export class PptxWriter {
       "<p:cNvGraphicFramePr/>" +
       "<p:nvPr/>" +
       "</p:nvGraphicFramePr>" +
-      "<p:xfrm>" + innerX + "</p:xfrm>" +
+      this.frameXfrm(element) +
       '<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">' +
       '<a:graphicData uri="' + NS_CHART + '">' +
       '<c:chart xmlns:c="' + NS_CHART + '" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="' + relId + '"/>' +
@@ -2284,7 +2284,7 @@ export class PptxWriter {
     const runExtra = this.runExtraAttrs(style);
 
     let paragraphs = "";
-    const lines = content.split("\n");
+    const lines = newlines(content).split("\n");
     for (const line of lines) {
       let headingLevel = 0;
       let isBullet = false;
@@ -2477,10 +2477,13 @@ export class PptxWriter {
     const y = Emu.fromFracY(toFloat(element.y ?? 0), this.slideHeightEmu);
     const cx = Emu.fromFracX(toFloat(element.w ?? 0));
     const cy = Emu.fromFracY(toFloat(element.h ?? 0), this.slideHeightEmu);
-    const rot = element.rotation !== undefined ? Math.round(toFloat(element.rotation) * 60000) : 0;
-    const rotAttr = rot !== 0 ? ' rot="' + rot + '"' : "";
 
-    return '<a:xfrm' + rotAttr + '><a:off x="' + x + '" y="' + y + '"/><a:ext cx="' + cx + '" cy="' + cy + '"/></a:xfrm>';
+    return "<a:xfrm" + rotAttr(element) + '><a:off x="' + x + '" y="' + y + '"/><a:ext cx="' + cx + '" cy="' + cy + '"/></a:xfrm>';
+  }
+
+  /** The same box as a table's or a chart's frame states it. */
+  private frameXfrm(element: Any): string {
+    return this.xfrmFromFractions(element).replace("<a:xfrm", "<p:xfrm").replace("</a:xfrm>", "</p:xfrm>");
   }
 
   // ─── Media staging ────────────────────────────────────────────────────
@@ -2587,7 +2590,7 @@ export class PptxWriter {
   private buildNotesSlideXml(slide: Any, _slideNumber: number): string {
     const notes = String(slide.notes ?? "");
     let paragraphs = "";
-    for (const line of notes.split("\n")) {
+    for (const line of newlines(notes).split("\n")) {
       paragraphs += '<a:p><a:r><a:rPr lang="en-US" sz="1200"/><a:t>' + Xml.text(line) + "</a:t></a:r></a:p>";
     }
 
@@ -2641,9 +2644,14 @@ function ucwords(s: string): string {
   return s.replace(/(^|\s)([a-z])/g, (_m, sp: string, ch: string) => sp + ch.toUpperCase());
 }
 
-/** Slice the inner content of an `<a:xfrm>...</a:xfrm>` wrapper. */
-function innerXfrm(xfrm: string): string {
-  return xfrm.slice("<a:xfrm>".length, -"</a:xfrm>".length);
+function rotAttr(element: Any): string {
+  const rot = isNumeric(element.rotation) ? phpRound(toFloat(element.rotation) * 60000) : 0;
+  return rot !== 0 ? ' rot="' + rot + '"' : "";
+}
+
+/** Every way of ending a line as "\n": a carriage return left in a run is one more line to whoever reads it. */
+function newlines(text: string): string {
+  return text.replace(/\r\n?/g, "\n");
 }
 
 function isScalar(v: Any): boolean {

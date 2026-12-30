@@ -28,6 +28,9 @@ describe("reads slides other programs write", () => {
       for (const [key, value] of Object.entries(c.expect.slide ?? {})) {
         expect(slide[key] ?? null, `slide ${key}`).toEqual(value);
       }
+      for (const [key, value] of Object.entries(c.expect.deck ?? {})) {
+        expect(deck[key] ?? null, `deck ${key}`).toEqual(value);
+      }
 
       // Whatever came out is a deck we accept, and writing it settles it.
       expect(Agent.validate(deck)).toEqual([]);
@@ -41,6 +44,27 @@ describe("reads slides other programs write", () => {
       }
     });
   }
+
+  it("does not make up points on the word of a count", () => {
+    // The part says how many points a series has; only the ones it holds, and a
+    // bounded number of blanks between them, are read.
+    const series = '<c:ser><c:val><c:numLit><c:ptCount val="2000000000"/><c:pt idx="0"><c:v>7</c:v></c:pt></c:numLit></c:val></c:ser>';
+    const deck = Agent.read(
+      readBackBytes({
+        name: "",
+        expect: {},
+        tree: '<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="4" name="c"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="0" y="0"/><a:ext cx="9" cy="9"/></p:xfrm><a:graphic><a:graphicData><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="rId7"/></a:graphicData></a:graphic></p:graphicFrame>',
+        rels: [{ id: "rId7", type: "http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart", target: "../charts/chart1.xml" }],
+        parts: {
+          "ppt/charts/chart1.xml": `<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:barChart>${series.repeat(3)}</c:barChart></c:plotArea></c:chart></c:chartSpace>`,
+        },
+      }),
+    ) as Any;
+
+    const read = deck.slides[0].elements[0].option.series;
+    expect(read.map((s: Any) => s.data.length)).toEqual([100001, 1, 1]);
+    expect(read[0].data[0]).toBe(7);
+  });
 
   it("runs the same cases as the PHP engine", () => {
     const srcRoot = process.env.DARK_SLIDE_PHP_SRC ?? join(__dirname, "..", "..", "dark-slide", "src");
