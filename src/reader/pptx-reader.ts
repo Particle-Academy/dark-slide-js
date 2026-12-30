@@ -219,6 +219,8 @@ function descendants(node: XmlNode | undefined, name: string): XmlNode[] {
 
 /** Holds an element's id in the file until its slide has been read; never returned. */
 const SHAPE_ID = "#shape";
+/** The same for how many paragraphs it has, which is not how many lines. */
+const PARAGRAPHS = "#paragraphs";
 
 /** The names the writer gives its layouts, with the type it gives each. */
 const LAYOUTS = new Map<string, [layout: string, type: string]>([
@@ -779,6 +781,7 @@ export class PptxReader {
           const href = this.link(node);
           if (href !== null) element.href = href;
           element[SHAPE_ID] = at(descendant(node, "cNvPr"), "id") ?? "";
+          element[PARAGRAPHS] = el(node, "txBody")?.children.filter((c) => c.name === "p").length ?? 0;
           elements.push(element);
         }
       }
@@ -1221,8 +1224,10 @@ function pictureFit(srcRect: XmlNode | undefined, box: Box, size: [number, numbe
 function withAnimations(elements: Record<string, Any>[], slide: XmlNode, maxDepth: number): Record<string, Any>[] {
   const shapes = elements.map((element) => {
     const spid = element[SHAPE_ID] as string;
+    const paragraphs = element.type === "text" ? (element[PARAGRAPHS] as number) : null;
     delete element[SHAPE_ID];
-    return { spid, paragraphs: element.type === "text" ? (element.content as string).split("\n").length : null };
+    delete element[PARAGRAPHS];
+    return { spid, paragraphs };
   });
   for (const [i, animation] of readAnimations(slide, shapes, maxDepth)) elements[i]!.animation = animation;
   return elements;

@@ -75,7 +75,7 @@ export interface ReadText {
  */
 export function readText(body: XmlNode | undefined, mono: string): ReadText | null {
   if (!body) return null;
-  const paragraphs = body.children.filter((c) => c.name === "p").map((p) => readParagraph(p, mono));
+  const paragraphs = body.children.filter((c) => c.name === "p").flatMap((p) => readLines(p, mono));
 
   // A box set in a mono face throughout is a box with that typeface, not a box
   // of code spans, which the writer sets in the deck's own mono face and colours.
@@ -135,19 +135,27 @@ function shared<T, V extends string | number | null>(items: T[], of: (item: T) =
   return items.every((item) => of(item) === first) ? first : null;
 }
 
-function readParagraph(p: XmlNode, mono: string): Paragraph {
+/**
+ * A paragraph's lines, each as a paragraph: a deck has no other way to say that a
+ * line ends. Only the first carries the list marker. A field is the text it shows.
+ */
+function readLines(p: XmlNode, mono: string): Paragraph[] {
   const pPr = el(p, "pPr");
-  const runs: Run[] = [];
+  let runs: Run[] = [];
+  const lines: Run[][] = [runs];
   let end: XmlNode | undefined;
   for (const child of p.children) {
-    if (child.name === "r") {
+    if (child.name === "r" || child.name === "fld") {
       const t = el(child, "t");
       runs.push(readRun(el(child, "rPr"), t ? deepText(t) : "", mono));
+    } else if (child.name === "br") {
+      // Without words, how they would look is all there is to read.
+      if (runs.length === 0) runs.push(readRun(el(child, "rPr"), "", mono));
+      lines.push((runs = []));
     } else if (child.name === "endParaRPr") {
       end = child;
     }
   }
-  // Without words, how they would look is all there is to read.
   if (runs.length === 0 && end) runs.push(readRun(end, "", mono));
 
   // A list by its character, by numbers, or (as the writer says it) with no
@@ -167,15 +175,15 @@ function readParagraph(p: XmlNode, mono: string): Paragraph {
     list = marker = "none";
   }
 
-  return {
+  const look = {
     list,
     marker,
     line: number(el(el(pPr, "lnSpc"), "spcPct"), "val"),
     before: number(el(el(pPr, "spcBef"), "spcPts"), "val"),
     after: number(el(el(pPr, "spcAft"), "spcPts"), "val"),
     algn: attr(pPr, "algn"),
-    runs,
   };
+  return lines.map((line, i) => ({ ...look, ...(i > 0 ? { list: null, marker: null } : {}), runs: line }));
 }
 
 function readRun(rPr: XmlNode | undefined, text: string, mono: string): Run {
