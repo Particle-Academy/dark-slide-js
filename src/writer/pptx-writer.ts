@@ -2503,7 +2503,10 @@ export class PptxWriter {
     const archivePath = `ppt/media/image${i}.${ext}`;
     this.mediaFiles.push({ path: archivePath, bytes: data.bytes });
 
-    const relId = "rId" + i;
+    // Named apart from the slide's own `rId1` (layout) and `rId2` (notes): an id
+    // used twice in one part names two targets, and an app may open the wrong
+    // one and leave the picture out.
+    const relId = "rIdImage" + i;
 
     return {
       relId,
