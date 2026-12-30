@@ -1812,7 +1812,10 @@ export class PptxWriter {
       return '<a:endParaRPr lang="en-US" sz="' + Emu.hundredthsOfPoint(cell.fontSize) + '"/>';
     }
 
-    return "<a:r>" + rPr + "<a:t>" + Xml.text(cell.text) + "</a:t></a:r>";
+    return newlines(cell.text)
+      .split("\n")
+      .map((line) => (line === "" ? "" : "<a:r>" + rPr + "<a:t>" + Xml.text(line) + "</a:t></a:r>"))
+      .join("<a:br>" + rPr + "</a:br>");
   }
 
   // ─── Charts ───────────────────────────────────────────────────────────

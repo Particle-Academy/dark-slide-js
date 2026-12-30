@@ -179,3 +179,16 @@ describe("a row no shape can rescue", () => {
     ).toEqual([]);
   });
 });
+
+describe("a line break in a cell", () => {
+  it("is written as a break", () => {
+    const xml = slideXml([{ plan: "one\r\ntwo\n\nfour", price: "\n" }]);
+    const bare = xml.replace(/<a:rPr\b.*?<\/a:rPr>/gs, "");
+
+    expect(bare).toContain(
+      "<a:r><a:t>one</a:t></a:r><a:br></a:br><a:r><a:t>two</a:t></a:r><a:br></a:br><a:br></a:br><a:r><a:t>four</a:t></a:r></a:p>",
+    );
+    // A break looks like the words around it, or an empty line has its own height.
+    expect(xml.match(/<a:br><a:rPr[^>]* sz="\d+"/g)).toHaveLength(4);
+  });
+});
