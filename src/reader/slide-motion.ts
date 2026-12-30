@@ -369,7 +369,8 @@ function fromTo(anim: XmlNode): [string, string] | null {
   const values = new Map<string, string>();
   for (const tav of el(anim, "tavLst")?.children ?? []) {
     const val = el(tav, "val");
-    values.set(at(tav, "tm") ?? "", at(el(val, "strVal") ?? el(val, "fltVal"), "val") ?? "");
+    // LibreOffice leaves out the time of the start.
+    values.set(at(tav, "tm") || "0", at(el(val, "strVal") ?? el(val, "fltVal"), "val") ?? "");
   }
   const [from, to] = [values.get("0"), values.get("100000")];
   return values.size === 2 && from !== undefined && to !== undefined ? [from, to] : null;

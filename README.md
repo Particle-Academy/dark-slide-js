@@ -61,7 +61,8 @@ await Agent.write(deck, "deck.pptx"); // Node only
 - `jsonSchema()` → JSON Schema for LLM tool-use
 
 Coordinates are `0..1` fractions of the slide; text supports inline markdown
-(`**bold**`, `*italic*`, `` `code` ``, `#`/`##`/`###` headings, `[label](url)`).
+(`**bold**`, `*italic*`, `` `code` ``, `#`/`##`/`###` headings). A link goes on a
+whole element, as `href`; `[label](url)` inside text is written as those characters.
 
 ## PowerPoint templates (.potx)
 

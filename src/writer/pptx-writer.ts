@@ -746,7 +746,7 @@ export class PptxWriter {
 
   private buildTransition(transition: Any, fallback: Any): string {
     let spec: Any = isPlainObject(transition) ? transition : null;
-    if (spec === null || (spec.kind ?? null) === null || (spec.kind ?? null) === "none") {
+    if ((spec?.kind ?? null) === null) {
       spec = isPlainObject(fallback) ? fallback : null;
     }
     if (spec === null) {
@@ -2423,7 +2423,7 @@ export class PptxWriter {
    * The default stays the round bullet the writer has always emitted.
    */
   private bulletMarkup(bullet: Any): string {
-    if (bullet === null || bullet === undefined || bullet === "") {
+    if (bullet === null || bullet === undefined || bullet === "" || bullet === true) {
       return '<a:buFont typeface="Arial"/><a:buChar char="•"/>';
     }
     if (bullet === "none" || bullet === false) {
