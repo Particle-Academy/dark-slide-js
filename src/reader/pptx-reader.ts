@@ -39,6 +39,7 @@
  */
 
 import { Emu } from "../helpers/emu";
+import { placeInGroups, type Box, type GroupSpace } from "./group-placement";
 import { decodePart, parseXml, partIsRefused, el, els, at, type XmlNode } from "./xml";
 import { crc32 } from "../zip";
 import { sourceKind, TEMPLATE } from "../zip/office-template";
@@ -211,7 +212,13 @@ function deepText(node: XmlNode): string {
   return s;
 }
 
+/** Groups inside groups past this depth are passed over. */
+const MAX_GROUP_DEPTH = 32;
+
 export class PptxReader {
+  /** The groups around the element being read, outermost first. */
+  private groups: GroupSpace[] = [];
+
   private currentSlideRels: Record<string, { type: string; target: string }> = {};
 
   /**
@@ -674,26 +681,78 @@ export class PptxReader {
       slide.background = bg;
     }
 
-    for (const shape of descendants(root, "sp")) {
-      const element = this.parseShape(shape);
-      if (element !== null) {
-        slide.elements.push(element);
-      }
-    }
-    for (const pic of descendants(root, "pic")) {
-      const element = this.parsePic(pic);
-      if (element !== null) {
-        slide.elements.push(element);
-      }
-    }
-    for (const gf of descendants(root, "graphicFrame")) {
-      const element = this.parseGraphicFrame(gf);
-      if (element !== null) {
-        slide.elements.push(element);
-      }
+    this.groups = [];
+    const tree = el(el(root, "cSld"), "spTree");
+    if (tree) {
+      slide.elements = this.readTree(tree);
     }
 
     return slide;
+  }
+
+  /**
+   * The elements of a shape tree, in the order the file lists them, which is the
+   * order they are painted in: the first is at the back. All the kinds are walked
+   * together; reading one kind after another put every picture on top of every
+   * shape. Mirrors PHP `PptxReader::readTree`.
+   *
+   * A group's members are read in its place. Where the file offers alternatives,
+   * the first one that gives an element is used and the rest are not, because
+   * they are the same thing drawn again.
+   *
+   * Passed over: connectors, ink, and groups nested deeper than MAX_GROUP_DEPTH.
+   */
+  private readTree(tree: XmlNode): Record<string, Any>[] {
+    const elements: Record<string, Any>[] = [];
+    for (const node of tree.children) {
+      if (node.name === "grpSp") {
+        if (this.groups.length < MAX_GROUP_DEPTH) {
+          this.groups.push(groupSpace(node));
+          for (const element of this.readTree(node)) elements.push(element);
+          this.groups.pop();
+        }
+      } else if (node.name === "AlternateContent") {
+        for (const branch of node.children) {
+          if (branch.name !== "Choice" && branch.name !== "Fallback") continue;
+          const read = this.readTree(branch);
+          if (read.length > 0) {
+            for (const element of read) elements.push(element);
+            break;
+          }
+        }
+      } else {
+        const element =
+          node.name === "sp"
+            ? this.parseShape(node)
+            : node.name === "pic"
+              ? this.parsePic(node)
+              : node.name === "graphicFrame"
+                ? this.parseGraphicFrame(node)
+                : null;
+        if (element !== null) elements.push(element);
+      }
+    }
+    return elements;
+  }
+
+  /**
+   * An element's box on the slide, with every group around it applied, or null
+   * when the element does not state one (it inherits it from a layout).
+   */
+  private boxOf(xfrm: XmlNode | undefined): Box | null {
+    const offset = el(xfrm, "off");
+    const extent = el(xfrm, "ext");
+    if (!offset || !extent) {
+      return null;
+    }
+    return placeInGroups(
+      { x: intAt(offset, "x"), y: intAt(offset, "y"), cx: intAt(extent, "cx"), cy: intAt(extent, "cy"), rot: angle(xfrm) },
+      this.groups,
+    );
+  }
+
+  private geometry(box: Box): { x: number; y: number; w: number; h: number } {
+    return { x: this.fracX(box.x), y: this.fracY(box.y), w: this.fracX(box.cx), h: this.fracY(box.cy) };
   }
 
   private parseBackground(root: XmlNode): Record<string, Any> | null {
@@ -808,27 +867,15 @@ export class PptxReader {
   }
 
   private parseShape(sp: XmlNode): Record<string, Any> | null {
-    const xfrm = descendant(sp, "xfrm");
-    if (!xfrm) {
+    const box = this.boxOf(descendant(sp, "xfrm"));
+    if (box === null) {
       return null;
     }
-    const offset = el(xfrm, "off");
-    const extent = el(xfrm, "ext");
-    if (!offset || !extent) {
-      return null;
-    }
-    const x = parseInt(at(offset, "x") ?? "0", 10) || 0;
-    const y = parseInt(at(offset, "y") ?? "0", 10) || 0;
-    const cx = parseInt(at(extent, "cx") ?? "0", 10) || 0;
-    const cy = parseInt(at(extent, "cy") ?? "0", 10) || 0;
 
     const cNvPr = descendant(sp, "cNvPr");
     const base: Record<string, Any> = {
       id: (cNvPr ? at(cNvPr, "name") : undefined) ?? this.nextFallbackId(),
-      x: this.fracX(x),
-      y: this.fracY(y),
-      w: this.fracX(cx),
-      h: this.fracY(cy),
+      ...this.geometry(box),
     };
 
     const tBody = descendant(sp, "txBody");
@@ -896,13 +943,8 @@ export class PptxReader {
   }
 
   private parsePic(pic: XmlNode): Record<string, Any> | null {
-    const xfrm = descendant(pic, "xfrm");
-    if (!xfrm) {
-      return null;
-    }
-    const offset = el(xfrm, "off");
-    const extent = el(xfrm, "ext");
-    if (!offset || !extent) {
+    const box = this.boxOf(descendant(pic, "xfrm"));
+    if (box === null) {
       return null;
     }
 
@@ -923,29 +965,21 @@ export class PptxReader {
     return {
       id: (cNvPr ? at(cNvPr, "name") : undefined) ?? this.nextFallbackId(),
       type: "image",
-      x: this.fracX(parseInt(at(offset, "x") ?? "0", 10) || 0),
-      y: this.fracY(parseInt(at(offset, "y") ?? "0", 10) || 0),
-      w: this.fracX(parseInt(at(extent, "cx") ?? "0", 10) || 0),
-      h: this.fracY(parseInt(at(extent, "cy") ?? "0", 10) || 0),
+      ...this.geometry(box),
       src,
       fit: "contain",
     };
   }
 
   private parseGraphicFrame(gf: XmlNode): Record<string, Any> | null {
-    const xfrm = descendant(gf, "xfrm");
-    if (!xfrm) {
-      return null;
-    }
-    const offset = el(xfrm, "off");
-    const extent = el(xfrm, "ext");
-    if (!offset || !extent) {
+    const box = this.boxOf(descendant(gf, "xfrm"));
+    if (box === null) {
       return null;
     }
 
     const tbl = descendant(gf, "tbl");
     if (!tbl) {
-      return this.parseChartFrame(gf, offset, extent);
+      return this.parseChartFrame(gf, box);
     }
 
     const rows = descendants(tbl, "tr");
@@ -1036,10 +1070,7 @@ export class PptxReader {
     return {
       id: (cNvPr ? at(cNvPr, "name") : undefined) ?? this.nextFallbackId("imported-table-"),
       type: "table",
-      x: this.fracX(parseInt(at(offset, "x") ?? "0", 10) || 0),
-      y: this.fracY(parseInt(at(offset, "y") ?? "0", 10) || 0),
-      w: this.fracX(parseInt(at(extent, "cx") ?? "0", 10) || 0),
-      h: this.fracY(parseInt(at(extent, "cy") ?? "0", 10) || 0),
+      ...this.geometry(box),
       columns,
       rows: bodyRows,
       style,
@@ -1086,7 +1117,7 @@ export class PptxReader {
    * A native chart, back as the ECharts option that writes it. Mirrors PHP
    * `PptxReader::parseChartFrame` step for step.
    */
-  private parseChartFrame(gf: XmlNode, offset: XmlNode, extent: XmlNode): Record<string, Any> | null {
+  private parseChartFrame(gf: XmlNode, box: Box): Record<string, Any> | null {
     const ref = descendant(gf, "chart");
     const rid = ref ? (at(ref, "id") ?? "") : "";
     const target = this.currentSlideRels[rid]?.target;
@@ -1197,10 +1228,7 @@ export class PptxReader {
     return {
       id: (cNvPr ? at(cNvPr, "name") : undefined) ?? this.nextFallbackId("imported-chart-"),
       type: "chart",
-      x: this.fracX(parseInt(at(offset, "x") ?? "0", 10) || 0),
-      y: this.fracY(parseInt(at(offset, "y") ?? "0", 10) || 0),
-      w: this.fracX(parseInt(at(extent, "cx") ?? "0", 10) || 0),
-      h: this.fracY(parseInt(at(extent, "cy") ?? "0", 10) || 0),
+      ...this.geometry(box),
       option,
     };
   }
@@ -1342,6 +1370,37 @@ export class PptxReader {
 }
 
 // ─── Module helpers ──────────────────────────────────────────────────────
+
+/** PHP `(int)` of an attribute: junk is 0. */
+function intAt(node: XmlNode | undefined, name: string): number {
+  return parseInt(at(node, name) ?? "0", 10) || 0;
+}
+
+/** An `<a:xfrm>`'s rotation in 60000ths of a degree; 0 when absent or not an angle. */
+function angle(xfrm: XmlNode | undefined): number {
+  const rot = at(xfrm, "rot") ?? "";
+  return /^-?[0-9]{1,9}$/.test(rot) ? parseInt(rot, 10) || 0 : 0;
+}
+
+/** A group's box and the space its members are written in. One that states neither changes nothing. */
+function groupSpace(group: XmlNode): GroupSpace {
+  const xfrm = el(el(group, "grpSpPr"), "xfrm");
+  const [off, ext, chOff, chExt] = [el(xfrm, "off"), el(xfrm, "ext"), el(xfrm, "chOff"), el(xfrm, "chExt")];
+  const on = (name: string): boolean => ["1", "true"].includes(at(xfrm, name) ?? "");
+  return {
+    x: intAt(off, "x"),
+    y: intAt(off, "y"),
+    cx: intAt(ext, "cx"),
+    cy: intAt(ext, "cy"),
+    chX: intAt(chOff, "x"),
+    chY: intAt(chOff, "y"),
+    chCx: intAt(chExt, "cx"),
+    chCy: intAt(chExt, "cy"),
+    rot: angle(xfrm),
+    flipH: on("flipH"),
+    flipV: on("flipV"),
+  };
+}
 
 /**
  * A series' cached points under its `host` child (cat, val, xVal, yVal), in

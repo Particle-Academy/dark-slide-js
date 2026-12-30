@@ -25,6 +25,13 @@
 - CI: re-pin org third-party allowlist to 2614224
 - Conformance fixtures 0.62.0: the `dark-slide/table-cell-model` rows are now pinned at fancy-conformance 0.62.0 (was 0.34.0), with the lockfile. Test-only; no runtime change, nothing to do.
 
+### Fixed
+
+- **A read deck keeps the order things are drawn in.** Elements used to come back with every shape and text box first, then every picture, then every table and chart, so writing the deck again put pictures on top of whatever had been drawn over them. They now come back in the file's own order. Nothing to do, unless you relied on the old grouping: filter on `type` instead.
+- **Shapes inside a group are read where the slide shows them.** Their position and size came back in the group's own coordinates. Nothing to do.
+- **Content a file offers in two versions is read once.** PowerPoint stores some objects twice, for new and for older programs, and both came back, one on top of the other. Nothing to do.
+- An element with no name in the file is numbered in the order it is drawn, so its generated id can differ from the one an earlier version gave it. If you store reads and compare them, expect one change per such deck.
+
 ## [0.20.3] - 2026-11-10
 
 ### Changed
