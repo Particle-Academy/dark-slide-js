@@ -280,6 +280,8 @@ export class PptxReader {
    */
   private monoTypeface = "";
   private parts: Record<string, Uint8Array> = {};
+  /** The same parts; one that is parsed comes from here, which checks it. */
+  private zip: SourceArchive | null = null;
 
   /**
    * The slide size from `<p:sldSz>`, so geometry comes back as fractions of THIS
@@ -333,8 +335,9 @@ export class PptxReader {
     // any part is parsed.
     const kind = sourceKind(zip);
     const parts: Record<string, Uint8Array> = Object.create(null);
-    for (const name of zip.names()) parts[name] = zip.read(name)!;
+    for (const name of zip.names()) parts[name] = zip.raw(name)!;
     this.parts = parts;
+    this.zip = zip;
     const deck = this.extract();
     // Stamped HERE rather than inside extract() because extract() has early
     // returns for a malformed package, and an id that some return paths skip is
@@ -393,14 +396,14 @@ export class PptxReader {
   }
 
   private getPart(name: string): string | false {
-    const p = this.parts[name];
-    return p === undefined ? false : decodePart(p);
+    const p = this.zip?.read(name) ?? null;
+    return p === null ? false : decodePart(p);
   }
 
   /** A part read with patterns rather than parsed, which the gate still has to pass. */
   private readablePart(name: string): string | false {
-    const p = this.parts[name];
-    return p === undefined || partIsRefused(p) ? false : UTF8.decode(p);
+    const p = this.zip?.read(name) ?? null;
+    return p === null || partIsRefused(p) ? false : UTF8.decode(p);
   }
 
   private extract(): Record<string, unknown> {
