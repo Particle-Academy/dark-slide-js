@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-30
+
+### Fixed
+
+- **A `PptxReader` that reads a second file no longer takes colours from the first.** Nothing to do. `read()`
+  uses a new reader each time and was never affected.
+
 ### Security
 
 - **BREAKING: a file with more than 256 attributes on one XML element is refused** with `ArchiveRefused`:
@@ -18,11 +25,6 @@
   A layout, a master and a theme are parsed once however many slides use them.
   **Consumer action:** none. If a file you trust is refused, raise the limit:
   `Agent.read(bytes, { limits: { maxNamespaceLookups: 1_000_000_000 } })`, wherever `maxAttributes` goes.
-
-### Fixed
-
-- **A `PptxReader` that reads a second file no longer takes colours from the first.** Nothing to do. `read()`
-  uses a new reader each time and was never affected.
 
 ## [0.21.0] - 2026-12-30
 
