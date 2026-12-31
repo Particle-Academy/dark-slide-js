@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.22.1] - 2026-12-31
+
 ### Changed
 
 - Shared notes and chart parts are parsed once per read. Archive limits and each slide's chart colours are unchanged. **Consumer action:** none.
