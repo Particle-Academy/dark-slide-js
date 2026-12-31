@@ -1,5 +1,11 @@
 # @particle-academy/dark-slide
 
+## User-supplied contents
+
+Pass bytes for document contents, not a string pathname. The typed byte readers
+already keep those inputs separate; their behavior is unchanged. The shared
+guide also documents the PHP host's explicit source selection.
+
 [![Fancified](art/fancified.svg)](https://particle.academy)
 
 Zero-dependency, **isomorphic** (browser + Node) `.pptx` writer + reader for
