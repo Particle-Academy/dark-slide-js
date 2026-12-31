@@ -2,11 +2,9 @@
 
 ## [Unreleased]
 
-### Security
+### Changed
 
-- The shared guide clarifies input handling at the host boundary. Continue
-  passing bytes for uploaded contents; this package's typed readers keep their
-  existing behavior, with no new source option or runtime change.
+- Docs: how to read contents that somebody sent. The readers take contents only, so there is nothing to do.
 
 ## [0.22.0] - 2026-12-30
 
