@@ -1,11 +1,12 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { Agent, ArchiveRefused, unzipSync } from "../src";
-import { checkAttributes } from "../src/zip/tag-limit";
+import { checkTags } from "../src/zip/tag-limit";
 import { zipSync } from "../src/zip/zip-writer";
 
 /**
- * How many attributes one XML element of a file may have. The cases are in
+ * How many attributes one XML element of a file may have, and how much work its namespaces
+ * may be. The cases are in
  * tests/fixtures/attribute-limit-cases.json, one file for the PHP, Node and Python
  * engines of Last Word and Dark Slide.
  */
@@ -54,14 +55,14 @@ const answers: Any = { ok: "ok", limit: over, encoding: ["archive_unsupported", 
 describe("the attributes of one element", () => {
   for (const c of fixture.cases) {
     it(`are counted as they are written: ${c.name}`, () => {
-      expect(answer(() => checkAttributes(part(c, 256), 256))).toEqual(answers[c.at256]);
-      expect(answer(() => checkAttributes(part(c, 257), 256))).toEqual(answers[c.at257]);
-      if (c.at257 === "limit") expect(answer(() => checkAttributes(part(c, 257), 257))).toBe("ok");
+      expect(answer(() => checkTags(part(c, 256), 256, Infinity))).toEqual(answers[c.at256]);
+      expect(answer(() => checkTags(part(c, 257), 256, Infinity))).toEqual(answers[c.at257]);
+      if (c.at257 === "limit") expect(answer(() => checkTags(part(c, 257), 257, Infinity))).toBe("ok");
     });
   }
 
   it("say which limit, its value and what the file needs", () => {
-    expect(() => checkAttributes(encoder.encode(`<a${' a="1"'.repeat(1500)}/>`), 1000)).toThrow(
+    expect(() => checkTags(encoder.encode(`<a${' a="1"'.repeat(1500)}/>`), 1000, Infinity)).toThrow(
       "Source archive refused: archive_limit (maxAttributes is 1,000; this file needs at least 1,500)",
     );
   });
@@ -79,13 +80,15 @@ describe("the attributes of one element", () => {
     it(`are counted in the time the part's length takes: ${name}`, () => {
       const bytes = encoder.encode(xml());
       const start = performance.now();
-      answer(() => checkAttributes(bytes, 256));
+      answer(() => checkTags(bytes, 256, Infinity));
       expect(performance.now() - start).toBeLessThan(3000);
     });
   }
 });
 
 const file = new Uint8Array(readFileSync(new URL("./fixtures/foreign-libreoffice.pptx", import.meta.url)));
+
+const files: Record<string, Uint8Array> = { pptx: file };
 
 describe("a file with an element past the limit", () => {
   for (const name of fixture.parts.pptx) {
@@ -101,5 +104,70 @@ describe("a file with an element past the limit", () => {
     const past = widen(file, "[Content_Types].xml", 257);
     expect(answer(() => Agent.convertTemplate(past))).toEqual(over);
     expect(answer(() => Agent.convertTemplate(past, null, { limits: { maxAttributes: 257 } }))).toBe("ok");
+  });
+});
+
+function pieces(list: [text: string, times: number][], encoding = "utf-8"): Uint8Array {
+  const xml = list.map(([text, times]) => (text.includes("#") ? Array.from({ length: times }, (_, i) => text.replaceAll("#", String(i + 1))).join("") : text.repeat(times))).join("");
+  return encoding === "utf-8" ? encoder.encode(xml) : new Uint8Array(Buffer.from("\uFEFF" + xml, "utf16le"));
+}
+
+/** The file with other bytes for one part. */
+function replaced(file: Uint8Array, name: string, data: Uint8Array): Uint8Array {
+  return zipSync(Object.entries(unzipSync(file)).map(([path, bytes]) => ({ name: path, data: path === name ? data : bytes })));
+}
+
+describe("the namespace declarations in scope", () => {
+  for (const c of fixture.namespaces) {
+    it(`are added up: ${c.name}`, () => {
+      const data = pieces(c.pieces, c.encoding);
+      expect(checkTags(data, 256, c.lookups)).toBe(c.lookups);
+      expect(checkTags(data, 256, c.lookups + 5, 5)).toBe(c.lookups + 5);
+      expect(answer(() => checkTags(data, 256, c.lookups - 1))).toEqual(["archive_limit", "maxNamespaceLookups", c.lookups - 1, c.lookups]);
+    });
+  }
+
+  for (const [kind, name] of [["pptx", "ppt/slides/slide1.xml"], ["pptx", "ppt/slides/_rels/slide1.xml.rels"]] as const) {
+    it(`refuse a part that would keep a parser busy: ${name}`, () => {
+      const file = replaced(files[kind]!, name, pieces(fixture.hostile.pieces));
+      expect(answer(() => Agent.read(file)).slice(0, 3)).toEqual(["archive_limit", "maxNamespaceLookups", 250000000]);
+    });
+  }
+
+  for (const kind of ["pptx"]) {
+    it(`are counted over all the parts of a file, and read past the limit when told: ${kind}`, () => {
+      const file = files[kind]!;
+      const all: number = fixture.lookups[kind];
+      expect(Agent.read(file, { limits: { maxNamespaceLookups: all } })).toEqual(Agent.read(file));
+      expect(answer(() => Agent.read(file, { limits: { maxNamespaceLookups: all - 1 } }))).toEqual(["archive_limit", "maxNamespaceLookups", all - 1, all]);
+    });
+  }
+});
+
+/** A deck whose slides all name the first one's notes, with a part of 12,120,000 lookups in the place of `part`. */
+function shared(slides: number, part: string): Uint8Array {
+  let bytes = Agent.toBytes({ id: "d", title: "T", theme: { name: "default" }, slides: Array.from({ length: slides }, (_, i) => ({ id: `s${i + 1}`, layout: "blank", notes: "N", elements: [] })) } as Any);
+  for (let i = 2; i <= slides; i++) {
+    const rels = `ppt/slides/_rels/slide${i}.xml.rels`;
+    const text = new TextDecoder().decode(unzipSync(bytes)[rels]);
+    bytes = replaced(bytes, rels, encoder.encode(text.replace(`notesSlide${i}.xml`, "notesSlide1.xml")));
+  }
+  expect(unzipSync(bytes)[part]).toBeDefined();
+  return replaced(bytes, part, pieces([["<r", 1], [' xmlns:n#="u"', 200], [">", 1], ["<a/>", 60400], ["</r>", 1]]));
+}
+
+describe("a part that many slides name", () => {
+  const options = { limits: { maxNamespaceLookups: 30000000 } };
+
+  it("counts once when it is parsed once", () => {
+    for (const part of ["ppt/slideLayouts/slideLayout1.xml", "ppt/slideMasters/slideMaster1.xml"]) {
+      expect(Agent.read(shared(4, part), options).slides).toHaveLength(4);
+    }
+  });
+
+  it("counts each time when it is parsed for each slide", () => {
+    const part = "ppt/notesSlides/notesSlide1.xml";
+    expect(Agent.read(shared(2, part), options).slides).toHaveLength(2);
+    expect(answer(() => Agent.read(shared(4, part), options)).slice(0, 3)).toEqual(["archive_limit", "maxNamespaceLookups", 30000000]);
   });
 });

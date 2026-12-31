@@ -306,6 +306,20 @@ describe("read() is a pure function of its bytes", () => {
     expect(reader.fromBytes(NAMELESS)).toEqual(fresh);
   });
 
+  it("reads a second file in its own theme's colours", () => {
+    const themed = (accent: string): Uint8Array =>
+      zipSync(Object.entries(unzipSync(BYTES)).map(([name, data]) => {
+        const text = new TextDecoder().decode(data);
+        if (name === "ppt/slides/slide1.xml") return { name, data: new TextEncoder().encode(text.replace('<a:srgbClr val="0F172A"/>', '<a:schemeClr val="accent1"/>')) };
+        if (name === "ppt/theme/theme1.xml") return { name, data: new TextEncoder().encode(text.replace(/<a:accent1>.*?<[/]a:accent1>/s, `<a:accent1><a:srgbClr val="${accent}"/></a:accent1>`)) };
+        return { name, data };
+      }));
+    const reader = new PptxReader();
+
+    expect(JSON.stringify(reader.fromBytes(themed("123456")).slides)).toContain("#123456");
+    expect(reader.fromBytes(themed("654321"))).toEqual(new PptxReader().fromBytes(themed("654321")));
+  });
+
   it("derives the deck id from the deck, not from when it was saved", () => {
     // The deterministic form of the case below, and the one that says WHY:
     // `docProps/core.xml` is the only entry a second save of one deck changes,

@@ -253,6 +253,13 @@ interface Rel {
   external: boolean;
 }
 
+/** What `known` holds for a part, or what `read` makes of it the first time. */
+function once<T>(known: Map<string, T>, part: string | null, read: () => T): T {
+  const key = part ?? "";
+  if (!known.has(key)) known.set(key, read());
+  return known.get(key)!;
+}
+
 export class PptxReader {
   /** The groups around the element being read, outermost first. */
   private groups: GroupSpace[] = [];
@@ -265,6 +272,17 @@ export class PptxReader {
   private currentColors: SlideColors = { theme: new ThemeColors(null), map: new Map() };
   /** The same by layout part, so each master and theme is read once. */
   private readonly layoutColors = new Map<string, SlideColors>();
+  /**
+   * What else is read once however many slides or layouts name the part: the
+   * relationships of layouts and masters, the themes' colours, the masters'
+   * colour maps, and the names of the layouts.
+   */
+  private readonly shared = {
+    rels: new Map<string, Record<string, Rel>>(),
+    themes: new Map<string, SlideColors["theme"]>(),
+    maps: new Map<string, SlideColors["map"]>(),
+    names: new Map<string, string>(),
+  };
 
   /** What this read keeps to. */
   private limits: Required<Limits> = DEFAULT_LIMITS;
@@ -329,6 +347,7 @@ export class PptxReader {
     this.slideNumber = 0;
     this.slideFallbackIds = 0;
     this.budget = { code: this.limits.maxCodeCharacters, points: this.limits.maxBlankChartPoints };
+    for (const known of [this.layoutColors, ...Object.values(this.shared)]) known.clear();
 
     const zip = SourceArchive.open(bytes, archiveLimits(this.limits));
     // Classified first: a .potm or a cross-family declaration is refused before
@@ -395,8 +414,8 @@ export class PptxReader {
       : "";
   }
 
-  private getPart(name: string): string | false {
-    const p = this.zip?.read(name) ?? null;
+  private getPart(name: string, again = false): string | false {
+    const p = this.zip?.read(name, again) ?? null;
     return p === null ? false : decodePart(p);
   }
 
@@ -527,10 +546,12 @@ export class PptxReader {
    * places things, and ours do not. Mirrors PHP `PptxReader::layoutName`.
    */
   private layoutName(): string {
-    const root = this.tree(related(this.currentSlideRels, "/slideLayout"));
-    if (!root) return "blank";
-    const known = LAYOUTS.get(attr(el(root, "cSld"), "name"));
-    return known && known[1] === attr(root, "type") ? known[0] : "blank";
+    const layout = related(this.currentSlideRels, "/slideLayout");
+    return once(this.shared.names, layout, () => {
+      const root = this.tree(layout);
+      const known = root ? LAYOUTS.get(attr(el(root, "cSld"), "name")) : undefined;
+      return root && known && known[1] === attr(root, "type") ? known[0] : "blank";
+    });
   }
 
   /**
@@ -543,16 +564,17 @@ export class PptxReader {
     if (known) return { ...known };
     const master = related(this.relsOf(layout), "/slideMaster");
     const theme = related(this.relsOf(master), "/theme");
+    const own = mapOverride(this.tree(layout));
     const colors = {
-      theme: new ThemeColors(this.tree(theme)),
-      map: colorMap(mapOverride(this.tree(layout)) ?? el(this.tree(master) ?? undefined, "clrMap")),
+      theme: once(this.shared.themes, theme, () => new ThemeColors(this.tree(theme))),
+      map: own ? colorMap(own) : once(this.shared.maps, master, () => colorMap(el(this.tree(master) ?? undefined, "clrMap"))),
     };
     this.layoutColors.set(layout ?? "", colors);
     return { ...colors };
   }
 
   private relsOf(part: string | null): Record<string, Rel> {
-    return part === null ? {} : this.parseRels(this.getPart(dirname(part) + "/_rels/" + basename(part) + ".rels") || "", dirname(part));
+    return part === null ? {} : once(this.shared.rels, part, () => this.parseRels(this.getPart(dirname(part) + "/_rels/" + basename(part) + ".rels") || "", dirname(part)));
   }
 
   private tree(part: string | null): XmlNode | null {
@@ -719,7 +741,7 @@ export class PptxReader {
     }
     for (const r of descendants(root, "Relationship")) {
       if ((at(r, "Type") ?? "").endsWith("/notesSlide")) {
-        const notesXml = this.getPart(this.resolveRelTarget(folder, at(r, "Target") ?? ""));
+        const notesXml = this.getPart(this.resolveRelTarget(folder, at(r, "Target") ?? ""), true);
         if (notesXml === false) {
           return null;
         }
@@ -1102,7 +1124,7 @@ export class PptxReader {
     const ref = descendant(gf, "chart");
     const rid = ref ? (at(ref, "id") ?? "") : "";
     const target = this.currentSlideRels[rid]?.target;
-    const xml = target !== undefined ? this.getPart(target) : false;
+    const xml = target !== undefined ? this.getPart(target, true) : false;
     const root = xml === false ? null : parseXml(xml);
     if (!root) {
       return null;

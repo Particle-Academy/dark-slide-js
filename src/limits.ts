@@ -63,6 +63,6 @@ export function limitsFrom(options: { limits?: Limits } | null | undefined): Req
 
 /** Those of them that bound the archive. */
 export function archiveLimits(limits: Required<Limits>): Required<ArchiveLimits> {
-  const { maxArchiveBytes, maxEntries, maxPartBytes, maxExpandedBytes, maxCompressionRatio, maxAttributes } = limits;
-  return { maxArchiveBytes, maxEntries, maxPartBytes, maxExpandedBytes, maxCompressionRatio, maxAttributes };
+  const { maxArchiveBytes, maxEntries, maxPartBytes, maxExpandedBytes, maxCompressionRatio, maxAttributes, maxNamespaceLookups } = limits;
+  return { maxArchiveBytes, maxEntries, maxPartBytes, maxExpandedBytes, maxCompressionRatio, maxAttributes, maxNamespaceLookups };
 }
