@@ -4,6 +4,8 @@
 
 ### Changed
 
+- Shared notes and chart parts are parsed once per read. Archive limits and each slide's chart colours are unchanged. **Consumer action:** none.
+
 - Docs: how to read contents that somebody sent. The readers take contents only, so there is nothing to do.
 
 ## [0.22.0] - 2026-12-30

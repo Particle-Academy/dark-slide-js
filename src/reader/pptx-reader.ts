@@ -260,6 +260,22 @@ function once<T>(known: Map<string, T>, part: string | null, read: () => T): T {
   return known.get(key)!;
 }
 
+/** A pristine chart is resolved separately for each slide, without recursive copying. */
+function copyTree(source: XmlNode): XmlNode {
+  const copy = (node: XmlNode): XmlNode => ({ name: node.name, attrs: { ...node.attrs }, text: node.text, children: [] });
+  const root = copy(source);
+  const pending: Array<[XmlNode, XmlNode]> = [[source, root]];
+  while (pending.length) {
+    const [from, to] = pending.pop()!;
+    for (const child of from.children) {
+      const next = copy(child);
+      to.children.push(next);
+      pending.push([child, next]);
+    }
+  }
+  return root;
+}
+
 export class PptxReader {
   /** The groups around the element being read, outermost first. */
   private groups: GroupSpace[] = [];
@@ -283,6 +299,10 @@ export class PptxReader {
     maps: new Map<string, SlideColors["map"]>(),
     names: new Map<string, string>(),
   };
+
+  /** Parsed once per read; a chart stays unresolved until copied for its slide. */
+  private readonly notesParts = new Map<string, string>();
+  private readonly chartParts = new Map<string, XmlNode | null>();
 
   /** What this read keeps to. */
   private limits: Required<Limits> = DEFAULT_LIMITS;
@@ -347,7 +367,7 @@ export class PptxReader {
     this.slideNumber = 0;
     this.slideFallbackIds = 0;
     this.budget = { code: this.limits.maxCodeCharacters, points: this.limits.maxBlankChartPoints };
-    for (const known of [this.layoutColors, ...Object.values(this.shared)]) known.clear();
+    for (const known of [this.layoutColors, ...Object.values(this.shared), this.notesParts, this.chartParts]) known.clear();
 
     const zip = SourceArchive.open(bytes, archiveLimits(this.limits));
     // Classified first: a .potm or a cross-family declaration is refused before
@@ -357,16 +377,21 @@ export class PptxReader {
     for (const name of zip.names()) parts[name] = zip.raw(name)!;
     this.parts = parts;
     this.zip = zip;
-    const deck = this.extract();
-    // Stamped HERE rather than inside extract() because extract() has early
-    // returns for a malformed package, and an id that some return paths skip is
-    // worse than one that is wrong.
-    deck.id = "imported-" + this.contentDigest(deck);
-    // After the digest, deliberately: a .potx and its .pptx twin hold the same
-    // content and so read to the same id. sourceKind says what the PACKAGE was
-    // declared as, which is not content.
-    if (kind === TEMPLATE) deck.sourceKind = TEMPLATE;
-    return deck;
+    try {
+      const deck = this.extract();
+      // Stamped HERE rather than inside extract() because extract() has early
+      // returns for a malformed package, and an id that some return paths skip is
+      // worse than one that is wrong.
+      deck.id = "imported-" + this.contentDigest(deck);
+      // After the digest, deliberately: a .potx and its .pptx twin hold the same
+      // content and so read to the same id. sourceKind says what the PACKAGE was
+      // declared as, which is not content.
+      if (kind === TEMPLATE) deck.sourceKind = TEMPLATE;
+      return deck;
+    } finally {
+      this.notesParts.clear();
+      this.chartParts.clear();
+    }
   }
 
   /**
@@ -741,11 +766,13 @@ export class PptxReader {
     }
     for (const r of descendants(root, "Relationship")) {
       if ((at(r, "Type") ?? "").endsWith("/notesSlide")) {
-        const notesXml = this.getPart(this.resolveRelTarget(folder, at(r, "Target") ?? ""), true);
+        const target = this.resolveRelTarget(folder, at(r, "Target") ?? "");
+        // Charge each reference even when its parsed content is already known.
+        const notesXml = this.getPart(target, true);
         if (notesXml === false) {
           return null;
         }
-        return this.parseNotesText(notesXml);
+        return once(this.notesParts, target, () => this.parseNotesText(notesXml));
       }
     }
     return null;
@@ -1125,7 +1152,8 @@ export class PptxReader {
     const rid = ref ? (at(ref, "id") ?? "") : "";
     const target = this.currentSlideRels[rid]?.target;
     const xml = target !== undefined ? this.getPart(target, true) : false;
-    const root = xml === false ? null : parseXml(xml);
+    const pristine = xml === false || target === undefined ? null : once(this.chartParts, target, () => parseXml(xml));
+    const root = pristine ? copyTree(pristine) : null;
     if (!root) {
       return null;
     }
