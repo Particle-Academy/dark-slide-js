@@ -25,12 +25,12 @@ type Any = any;
 const PHP_SCRIPT = join(__dirname, "..", "scripts", "php-jsonschema.php");
 
 function php(args: string[]): string {
-  return (execFileSync("php", args, { shell: true }) as Buffer).toString("utf8");
+  return (execFileSync("php", args, { windowsHide: true }) as Buffer).toString("utf8");
 }
 
 function phpAvailable(): boolean {
   try {
-    execFileSync("php", ["--version"], { shell: true, stdio: "ignore" });
+    execFileSync("php", ["--version"], { windowsHide: true, stdio: "ignore" });
     return true;
   } catch {
     return false;

@@ -35,7 +35,7 @@ function referenceDeck(): unknown | null {
 }
 
 function php(args: string[], opts: Parameters<typeof execFileSync>[2] = {}): Buffer {
-  return execFileSync("php", args, { shell: true, ...opts }) as Buffer;
+  return execFileSync("php", args, { windowsHide: true, ...opts }) as Buffer;
 }
 
 function phpAvailable(): boolean {

@@ -29,7 +29,7 @@ import { allRoundTrips } from "./support/round-trip";
 const PHP_SCRIPT = join(__dirname, "..", "scripts", "php-read.php");
 
 function php(args: string[], opts: Parameters<typeof execFileSync>[2] = {}): Buffer {
-  return execFileSync("php", args, { shell: true, ...opts }) as Buffer;
+  return execFileSync("php", args, { windowsHide: true, ...opts }) as Buffer;
 }
 
 function phpAvailable(): boolean {
