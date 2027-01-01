@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Security
+
+- A small crafted presentation could consume far more memory or time than
+  its size suggests. Additional content uses now share the existing
+  configurable expanded-byte budget, and sparse tables avoid unnecessary
+  work. Stored first uses remain unchanged. **Consumer action:** upgrade
+  if you read presentations from other people; raise a limit only for
+  trusted files after measuring them.
+
 ## [0.22.1] - 2026-12-31
 
 ### Changed

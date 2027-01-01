@@ -151,8 +151,9 @@ export function readTable(tbl: XmlNode): { columns: Any[]; rows: Any[]; style: R
   const rows = body.map((row, r) => {
     const band = r % 2 === 1 ? stripe : null;
     const data: Record<string, Any> = {};
-    columns.forEach((column, i) => {
-      const cell = row[i];
+    row.forEach((cell, i) => {
+      if (i >= columnCount) return;
+      const column = columns[i]!;
       if (!cell) return;
       if (cell.covered) {
         data[column.key] = "";

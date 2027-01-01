@@ -988,8 +988,8 @@ export class PptxReader {
   }
 
   private readMediaAsDataUri(archivePath: string): string | null {
-    const part = this.parts[archivePath];
-    if (part === undefined) {
+    const part = this.zip?.raw(archivePath, true);
+    if (part == null) {
       return null;
     }
     const mime = this.guessMimeFromArchivePath(archivePath);
@@ -1178,6 +1178,7 @@ export class PptxReader {
     const type = tag === "barChart" ? "bar" : tag === "pieChart" ? "pie" : tag === "scatterChart" ? "scatter" : "line";
 
     let categories: string[] = [];
+    const categorySizes = new Map<number, number>();
     const series: Any[] = [];
     const palette: string[] = [];
     for (const ser of els(plot, "ser")) {
@@ -1230,7 +1231,19 @@ export class PptxReader {
             pointColors.set(parseInt(idx, 10), "#" + clr);
           }
         }
-        data = chartPoints(ser, "val", this.budget).map((v, i) => {
+        const values = chartPoints(ser, "val", this.budget);
+        if (type === "pie") {
+          const utf8 = new TextEncoder();
+          let needed = 0;
+          for (let i = 0; i < values.length; i++) {
+            let size = categorySizes.get(i);
+            if (size === undefined) categorySizes.set(i, size = utf8.encode(categories[i] ?? "").length);
+            needed += size;
+          }
+          const cat = el(ser, "cat"), stored = cat ? utf8.encode(deepText(cat)).length : 0;
+          this.zip?.repeatBytes(Math.max(0, needed - stored));
+        }
+        data = values.map((v, i) => {
           const value = phpFloat(v);
           const own = pointColors.get(i);
           if (type === "pie") {

@@ -47,7 +47,12 @@ export class SourceArchive {
     private readonly records: ArchiveEntry[] = [],
     private readonly archiveComment: Uint8Array = new Uint8Array(),
     private readonly limits: Readonly<Required<ArchiveLimits>> = DEFAULT_ARCHIVE_LIMITS,
-  ) {}
+  ) {
+    for (const part of parts.values()) this.expandedBytes += part.length;
+  }
+
+  private expandedBytes = 0;
+  private readonly contentUses = new Set<string>();
 
   /** The parts `read()` has checked. */
   private readonly checked = new Set<string>();
@@ -81,19 +86,34 @@ export class SourceArchive {
   names(): string[] { return [...this.parts.keys()]; }
   /**
    * A part to be parsed as XML, or null when there is none. Refused past `maxAttributes` or `maxNamespaceLookups`.
-   * With `again` its namespace lookups count each time it is read: for a part that is parsed for each place that
-   * names it, and any number of them may.
+   * With `again`, each content use counts toward namespace and expanded-byte budgets.
+   * The stored first use adds no byte charge; borrowed metadata stays cached.
    */
   read(name: string, again = false): Uint8Array | null {
-    const part = this.parts.get(name);
-    if (part !== undefined && (again || !this.checked.has(name))) {
+    const part = this.raw(name, again);
+    if (part !== null && (again || !this.checked.has(name))) {
       this.lookups = checkTags(part, this.limits.maxAttributes, this.limits.maxNamespaceLookups, this.lookups);
       this.checked.add(name);
     }
-    return this.raw(name);
+    return part;
   }
   /** A part that nothing parses, such as a picture. */
-  raw(name: string): Uint8Array | null { return this.parts.get(name)?.slice() ?? null; }
+  raw(name: string, again = false): Uint8Array | null {
+    const part = this.parts.get(name);
+    if (part !== undefined && again) {
+      if (this.contentUses.has(name)) {
+        this.repeatBytes(part.length);
+      }
+      this.contentUses.add(name);
+    }
+    return part?.slice() ?? null;
+  }
+  /** Additional derived content shares the archive's expanded-byte budget. */
+  repeatBytes(bytes: number): void {
+    const most = this.limits.maxExpandedBytes;
+    if (bytes > most - this.expandedBytes) throw new ArchiveRefused("archive_limit", "maxExpandedBytes", most, most + 1);
+    this.expandedBytes += bytes;
+  }
   toBytes(): Uint8Array { return this.original.slice(); }
   /** Verified member records in central-directory order. */
   entries(): ArchiveEntry[] { return this.records.map((entry) => ({ ...entry })); }
