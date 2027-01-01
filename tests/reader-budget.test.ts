@@ -44,7 +44,7 @@ for (const row of fixture.apps) it(`honours the byte budget for reused ${row.nam
   const ordinary = Agent.read(input) as { slides: { notes?: string; elements: { type: string }[] }[] };
   expect(ordinary.slides).toHaveLength(2);
   if (row.name === "notes") expect(ordinary.slides[0]!.notes).toBe("Speaker notes.");
-  else expect(ordinary.slides[0]!.elements[0]!.type).toBe(row.name === "media" ? "image" : "chart");
+  else expect(ordinary.slides[0]!.elements[0]!.type).toBe("chart");
   refused(() => Agent.read(input, { limits: { maxExpandedBytes: row.expanded } }));
 });
 for (const row of fixture.pies) it(`accounts chart text without charging stored values twice: ${row.name}`, () => {

@@ -303,6 +303,8 @@ export class PptxReader {
   /** Parsed once per read; a chart stays unresolved until copied for its slide. */
   private readonly notesParts = new Map<string, string>();
   private readonly chartParts = new Map<string, XmlNode | null>();
+  /** One data URI per stored media part, shared by its uses. */
+  private readonly mediaParts = new Map<string, string | null>();
 
   /** What this read keeps to. */
   private limits: Required<Limits> = DEFAULT_LIMITS;
@@ -367,7 +369,7 @@ export class PptxReader {
     this.slideNumber = 0;
     this.slideFallbackIds = 0;
     this.budget = { code: this.limits.maxCodeCharacters, points: this.limits.maxBlankChartPoints };
-    for (const known of [this.layoutColors, ...Object.values(this.shared), this.notesParts, this.chartParts]) known.clear();
+    for (const known of [this.layoutColors, ...Object.values(this.shared), this.notesParts, this.chartParts, this.mediaParts]) known.clear();
 
     const zip = SourceArchive.open(bytes, archiveLimits(this.limits));
     // Classified first: a .potm or a cross-family declaration is refused before
@@ -391,6 +393,7 @@ export class PptxReader {
     } finally {
       this.notesParts.clear();
       this.chartParts.clear();
+      this.mediaParts.clear();
     }
   }
 
@@ -988,12 +991,17 @@ export class PptxReader {
   }
 
   private readMediaAsDataUri(archivePath: string): string | null {
-    const part = this.zip?.raw(archivePath, true);
+    const known = this.mediaParts.get(archivePath);
+    if (known !== undefined) return known;
+    const part = this.zip?.raw(archivePath);
     if (part == null) {
+      this.mediaParts.set(archivePath, null);
       return null;
     }
     const mime = this.guessMimeFromArchivePath(archivePath);
-    return "data:" + mime + ";base64," + base64Encode(part);
+    const value = "data:" + mime + ";base64," + base64Encode(part);
+    this.mediaParts.set(archivePath, value);
+    return value;
   }
 
   private guessMimeFromArchivePath(path: string): string {
