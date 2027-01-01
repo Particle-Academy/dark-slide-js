@@ -21,7 +21,8 @@ import { Composites } from "../table/composites";
 import { TableResolver, type ResolvedCell } from "../table/table-resolver";
 import { BoxDecoration, roundRectGeometry } from "../text/box-decoration";
 import { isNumeric, isPlainObject } from "../util";
-import { zipSync } from "../zip";
+import { crc32, zipSync } from "../zip";
+import { ByText } from "../helpers/by-text";
 import { CODE_EXT_URI } from "../reader/code-block";
 
 const NS_CHART = "http://schemas.openxmlformats.org/drawingml/2006/chart";
@@ -119,6 +120,8 @@ export class PptxWriter {
   private chartCounter = 0;
   /** Ordered list of media files queued for the archive. */
   private mediaFiles: { path: string; bytes: Uint8Array }[] = [];
+  private inlineMedia = new ByText<Omit<StagedMedia, "relId"> | null>();
+  private mediaByBytes = new Map<string, Omit<StagedMedia, "relId">[]>();
   /** Ordered list of chart part XML queued for the archive. */
   private chartFiles: { path: string; xml: string }[] = [];
   /** Extension uri under which the deck's mono typeface is recorded in theme1.xml. */
@@ -167,6 +170,8 @@ export class PptxWriter {
     this.mediaCounter = 0;
     this.chartCounter = 0;
     this.mediaFiles = [];
+    this.inlineMedia = new ByText();
+    this.mediaByBytes = new Map();
     this.chartFiles = [];
     this.pendingSlideRels = {};
     [this.themeAccent] = Color.parse((deck?.theme?.colors?.accent ?? "#8B5CF6") as string, "8B5CF6");
@@ -2509,26 +2514,32 @@ export class PptxWriter {
   // ─── Media staging ────────────────────────────────────────────────────
 
   private stageMedia(src: string, _slideNumber: number): StagedMedia | null {
-    const data = this.loadImageBytes(src);
-    if (data === null) {
-      return null;
+    const inline = src.startsWith("data:");
+    let media = inline ? this.inlineMedia.get(src) : undefined;
+    if (media === undefined) {
+      const data = this.loadImageBytes(src);
+      media = null;
+      if (data !== null) {
+        const ext = this.extensionForMime(data.mime) ?? "png";
+        const key = `${ext}:${data.bytes.length}:${crc32(data.bytes)}`;
+        const bucket = this.mediaByBytes.get(key) ?? [];
+        // A fingerprint narrows the search; only equal bytes share a part.
+        media = bucket.find(candidate => candidate.bytes.every((byte, i) => byte === data.bytes[i])) ?? null;
+        if (media === null) {
+          // Use the first occurrence's number, keeping no-repeat files unchanged.
+          const number = this.mediaCounter + 1;
+          media = { target: `../media/image${number}.${ext}`, bytes: data.bytes };
+          this.mediaFiles.push({ path: `ppt/media/image${number}.${ext}`, bytes: data.bytes });
+          bucket.push(media);
+          this.mediaByBytes.set(key, bucket);
+        }
+      }
+      if (inline) this.inlineMedia.add(src, media);
     }
+    if (media === null) return null;
+    // Keep relationship ids per use, apart from layout and notes.
     this.mediaCounter++;
-    const i = this.mediaCounter;
-    const ext = this.extensionForMime(data.mime) ?? "png";
-    const archivePath = `ppt/media/image${i}.${ext}`;
-    this.mediaFiles.push({ path: archivePath, bytes: data.bytes });
-
-    // Named apart from the slide's own `rId1` (layout) and `rId2` (notes): an id
-    // used twice in one part names two targets, and an app may open the wrong
-    // one and leave the picture out.
-    const relId = "rIdImage" + i;
-
-    return {
-      relId,
-      target: `../media/image${i}.${ext}`,
-      bytes: data.bytes,
-    };
+    return { relId: "rIdImage" + this.mediaCounter, ...media };
   }
 
   private loadImageBytes(src: string): MediaData | null {
